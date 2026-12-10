@@ -537,26 +537,41 @@ class FaceTracker:
             except Exception as e:
                 self.error = str(e)
 
+    HOLD = 0.8      # seconds a face is kept after the detector misses it (stops flicker)
+
     def _smooth(self, faces):
-        """Light temporal smoothing, matched by position, to steady masks."""
-        prev = self.faces
+        """Temporal smoothing matched by position, and a short hold for faces the detector
+        misses on a pass (a hand, a turned head, motion blur), so masks and privacy blur
+        don't flicker on and off."""
+        now = time.time()
+        prev = list(self.faces)
+        used = set()
         out = []
         for f in faces:
             cx, cy = f["box"][0] + f["box"][2] / 2, f["box"][1] + f["box"][3] / 2
             best, bd = None, 1e9
-            for p in prev:
+            for i, p in enumerate(prev):
+                if i in used:
+                    continue
                 d = math.hypot(p["box"][0] + p["box"][2] / 2 - cx, p["box"][1] + p["box"][3] / 2 - cy)
                 if d < bd:
-                    best, bd = p, d
-            if best is not None and bd < f["box"][2] * 0.6:
+                    best, bd = i, d
+            if best is not None and bd < max(f["box"][2], prev[best]["box"][2]) * 0.9:
+                used.add(best)
+                o = prev[best]
                 a = 0.55
-                f = {"box": tuple(a * n + (1 - a) * o for n, o in zip(f["box"], best["box"])),
-                     "pts": [(a * n[0] + (1 - a) * o[0], a * n[1] + (1 - a) * o[1]) for n, o in zip(f["pts"], best["pts"])],
+                f = {"box": tuple(a * n + (1 - a) * q for n, q in zip(f["box"], o["box"])),
+                     "pts": [(a * n[0] + (1 - a) * q[0], a * n[1] + (1 - a) * q[1]) for n, q in zip(f["pts"], o["pts"])],
                      "score": f["score"]}
+            f["seen"] = now
             out.append(f)
+        for i, p in enumerate(prev):           # missed this pass: keep it briefly where it was
+            if i not in used and now - p.get("seen", now) < self.HOLD:
+                out.append(p)
+        out.sort(key=lambda f: -f["box"][2] * f["box"][3])
         with self.lock:
             self.faces = out
-            self.stamp = time.time()
+            self.stamp = now
 
     def get(self, max_age=1.0):
         with self.lock:
@@ -1322,7 +1337,7 @@ class Creative:
         f = p.get("face", {})
         if not f.get("track") or self.faces is None:
             return cv2.resize(canvas, (out_w, out_h), interpolation=cv2.INTER_AREA) if canvas.shape[1] != out_w else canvas, None
-        self.faces.rate = 30 if f.get("mask") else 12
+        self.faces.rate = 30 if (f.get("mask") or f.get("anonymize", "off") != "off") else 12
         self.faces.feed(canvas)
         faces = self.faces.get(1.5)
         x, y, w, h = self.autoframe.update(faces, out_w / out_h, f)
@@ -1363,7 +1378,7 @@ class Creative:
         faces = []
         if self.needs_faces(p) and self.faces is not None:
             if not f.get("track"):
-                self.faces.rate = 30 if f.get("mask") else 12
+                self.faces.rate = 30 if (f.get("mask") or f.get("anonymize", "off") != "off") else 12
                 if fresh:
                     self.faces.feed(img)
                 faces = self.faces.get(1.0)
