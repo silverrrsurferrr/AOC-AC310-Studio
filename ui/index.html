@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AC310 Studio</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="i-live" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="14" height="14" rx="3"/><path d="M16.5 10l5-3v10l-5-3"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></symbol>
+    <symbol id="i-lens" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 3c-3 3-3 15 0 18M12 3c3 3 3 15 0 18M3 12h18"/></symbol>
+    <symbol id="i-frame" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3"/><rect x="8" y="8" width="8" height="8" rx="1.5"/></symbol>
+    <symbol id="i-look" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="9" cy="10" r="5.5"/><circle cx="15" cy="10" r="5.5"/><circle cx="12" cy="15" r="5.5"/></symbol>
+    <symbol id="i-vcam" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="2.5"/><path d="M8 21h8M12 17v4"/><circle cx="12" cy="10.5" r="3"/></symbol>
+    <symbol id="i-profiles" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12a9 9 0 109-9 9.5 9.5 0 00-6.7 2.8L3 8"/><path d="M3 3v5h5"/></symbol>
+    <symbol id="i-snap" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1V9a1 1 0 011-1z"/><circle cx="12" cy="13.5" r="3.5"/></symbol>
+    <symbol id="i-rec" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" fill="currentColor"/></symbol>
+    <symbol id="i-compare" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v18"/><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 10l-2 2 2 2M16 10l2 2-2 2"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/></symbol>
+    <symbol id="i-mirror" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3v18" stroke-dasharray="2 2.5"/><path d="M9 7L3 17h6zM15 7l6 10h-6z"/></symbol>
+    <symbol id="i-full" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="1"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/><path d="M3 3h6v6H3zM15 9h6v6h-6zM9 15h6v6H9z" fill="currentColor" stroke="none" opacity=".5"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-arrows" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></symbol>
+  </defs>
+</svg>
+
+<div class="titlebar" id="titlebar">
+  <svg class="logo" viewBox="0 0 64 64"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#46f0a9"/><stop offset="1" stop-color="#1fd1c1"/></linearGradient></defs>
+    <rect x="4" y="4" width="56" height="56" rx="16" fill="url(#lg)"/><circle cx="32" cy="32" r="15" fill="#06120d"/><circle cx="32" cy="32" r="9" fill="none" stroke="url(#lg)" stroke-width="3"/><circle cx="36" cy="28" r="3" fill="#fff" opacity=".85"/></svg>
+  <div class="name">AC310 <span>Studio</span></div>
+  <div class="drag" id="drag"></div>
+  <div class="livechip" id="livechip"><i></i><span>CONNECTING</span></div>
+  <button class="winbtn" id="wmin" title="Minimize"><svg viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor"/></svg></button>
+  <button class="winbtn" id="wmax" title="Maximize"><svg viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" fill="none" stroke="currentColor"/></svg></button>
+  <button class="winbtn close" id="wclose" title="Close"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor"/></svg></button>
+</div>
+
+<div class="app">
+  <aside class="sidebar">
+    <div class="device">
+      <div class="render">
+        <svg viewBox="0 0 240 150">
+          <defs>
+            <linearGradient id="body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a3f44"/><stop offset=".45" stop-color="#202427"/><stop offset="1" stop-color="#121416"/></linearGradient>
+            <linearGradient id="face" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b1e21"/><stop offset="1" stop-color="#0b0c0e"/></linearGradient>
+            <radialGradient id="glass" cx=".38" cy=".32" r=".8"><stop offset="0" stop-color="#3b6a7c"/><stop offset=".28" stop-color="#14303a"/><stop offset=".62" stop-color="#070b0e"/><stop offset="1" stop-color="#020304"/></radialGradient>
+            <radialGradient id="iris" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#0a2a2a"/><stop offset=".6" stop-color="#05302a"/><stop offset="1" stop-color="#2ee59d" stop-opacity=".55"/></radialGradient>
+            <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8d969c"/><stop offset=".5" stop-color="#2b3034"/><stop offset="1" stop-color="#6b7379"/></linearGradient>
+            <linearGradient id="clip" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d2023"/><stop offset="1" stop-color="#0d0f10"/></linearGradient>
+          </defs>
+          <path d="M92 104h56l10 30H82z" fill="url(#clip)"/>
+          <rect x="78" y="128" width="84" height="10" rx="4" fill="#0e1011"/>
+          <rect x="22" y="22" width="196" height="88" rx="40" fill="url(#body)"/>
+          <rect x="28" y="28" width="184" height="76" rx="34" fill="url(#face)"/>
+          <path d="M44 30h152" stroke="rgba(255,255,255,.18)" stroke-width="1.5" stroke-linecap="round"/>
+          <circle cx="120" cy="66" r="31" fill="url(#rim)"/>
+          <circle cx="120" cy="66" r="27" fill="#050607"/>
+          <circle cx="120" cy="66" r="23" fill="url(#glass)"/>
+          <circle cx="120" cy="66" r="12" fill="url(#iris)"/>
+          <circle cx="120" cy="66" r="5.5" fill="#010202"/>
+          <ellipse cx="111" cy="56" rx="7" ry="4.5" fill="#fff" opacity=".32" transform="rotate(-30 111 56)"/>
+          <circle cx="129" cy="76" r="2" fill="#fff" opacity=".18"/>
+          <circle cx="62" cy="66" r="4" fill="#06080a"/><circle cx="62" cy="66" r="1.6" fill="#1b1f22"/>
+          <circle cx="178" cy="66" r="3.4" fill="#2ee59d" id="led"/>
+          <circle cx="178" cy="66" r="8" fill="#2ee59d" opacity=".25" id="ledglow"/>
+          <text x="196" y="96" fill="#5c656b" font-size="7" font-family="Segoe UI" font-weight="700" letter-spacing="1">AOC</text>
+        </svg>
+      </div>
+      <h3 id="devname">AOC AC310</h3>
+      <p id="devsub">Looking for the camera…</p>
+      <div class="pills"><span class="pill" id="pconn"><i></i><b>Connecting</b></span><span class="pill" id="pres"><i></i><b>—</b></span></div>
+    </div>
+
+    <nav class="nav" id="nav">
+      <h6>Camera</h6>
+      <a data-p="live"><svg><use href="#i-live"/></svg>Live view</a>
+      <a data-p="image"><svg><use href="#i-image"/></svg>Image</a>
+      <a data-p="lens"><svg><use href="#i-lens"/></svg>Lens correction<span class="badge">FISHEYE</span></a>
+      <a data-p="framing"><svg><use href="#i-frame"/></svg>Framing</a>
+      <a data-p="look"><svg><use href="#i-look"/></svg>Look</a>
+      <h6>Output</h6>
+      <a data-p="vcam"><svg><use href="#i-vcam"/></svg>Corrected camera<span class="badge hidden" id="vbadge">ON</span></a>
+      <h6>System</h6>
+      <a data-p="profiles"><svg><use href="#i-profiles"/></svg>Profiles</a>
+      <a data-p="settings"><svg><use href="#i-settings"/></svg>Settings</a>
+    </nav>
+    <div class="sidefoot">Changes apply live. No Apply button.<br><kbd>C</kbd> compare · <kbd>G</kbd> grid · <kbd>Space</kbd> snapshot</div>
+  </aside>
+
+  <main class="main">
+    <div class="head">
+      <div class="t"><h1 id="title">Live view</h1><p id="subtitle"></p></div>
+      <div class="select" id="profsel"><small>Profile</small><b id="profname">Default</b><div class="menu" id="profmenu"></div></div>
+      <button class="btn primary" id="primary"></button>
+    </div>
+
+    <div class="work" id="work">
+      <section class="card stage" id="stage">
+        <div class="viewport" id="viewport">
+          <div class="frame" id="frame">
+            <img id="live" alt="">
+            <img id="raw" class="raw" alt="">
+            <canvas class="overlay" id="overlay"></canvas>
+            <div class="splitter" id="splitter"><b><svg><use href="#i-arrows"/></svg></b></div>
+            <span class="tag l">ORIGINAL</span><span class="tag r">AC310 STUDIO</span>
+            <div class="hud" id="hud"></div>
+            <div class="flash" id="flash"></div>
+          </div>
+          <div class="empty" id="empty"><div><div class="ring" id="ering"></div><h3 id="etitle">Starting the camera…</h3><p id="etext"></p></div></div>
+        </div>
+        <div class="toolbar">
+          <button class="tbtn" id="tCompare" title="Before / after (C)"><svg><use href="#i-compare"/></svg>Compare</button>
+          <button class="tbtn" id="tGrid" title="Grid (G)"><svg><use href="#i-grid"/></svg><span>Grid</span></button>
+          <button class="tbtn" id="tMirror" title="Mirror"><svg><use href="#i-mirror"/></svg></button>
+          <div class="sp"></div>
+          <button class="tbtn" id="tFolder" title="Open captures folder"><svg><use href="#i-folder"/></svg></button>
+          <button class="btn small rec" id="tRec"><svg><use href="#i-rec"/></svg><span>Record</span></button>
+          <button class="btn small" id="tSnap"><svg><use href="#i-snap"/></svg>Snapshot</button>
+          <button class="tbtn" id="tFull" title="Full screen"><svg><use href="#i-full"/></svg></button>
+        </div>
+      </section>
+      <section class="card panel" id="panel"></section>
+      <section class="page hidden" id="page"></section>
+    </div>
+  </main>
+</div>
+
+<div class="modal" id="modal"><div class="dialog" id="dialog"></div></div>
+<div class="toast" id="toast"><i></i><span id="toasttext"></span></div>
+<script src="app.js"></script>
+</body>
+</html>
