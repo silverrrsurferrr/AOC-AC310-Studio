@@ -116,8 +116,8 @@ PBT_APMRESUMEAUTOMATIC = 0x12
 MUTEX_TRAY, MUTEX_UI, MUTEX_VCAM = "Local\\AC310Studio.Tray", "Local\\AC310Studio.UI", "Local\\AC310Studio.VCam"
 KSCATEGORY_CAPTURE = GUID(0x65E8773D, 0x8F56, 0x11D0, (ctypes.c_ubyte * 8)(0xA3, 0xB9, 0x00, 0xA0, 0xC9, 0x22, 0x31, 0x96))
 
-ID_OPEN, ID_VCAM, ID_APPLY, ID_FOLDER, ID_QUIT, ID_PROFILE = 1, 2, 3, 4, 9, 100
-TIMER_APPLY, TIMER_TRIM = 1, 2
+ID_OPEN, ID_VCAM, ID_APPLY, ID_FOLDER, ID_PAUSE, ID_QUIT, ID_PROFILE = 1, 2, 3, 4, 5, 9, 100
+TIMER_APPLY, TIMER_TRIM, TIMER_WATCH = 1, 2, 3
 
 
 def mutex_exists(name):
@@ -205,10 +205,10 @@ class Tray:
         if open_ui:
             self.open_ui()
         else:
-            cfg = config.load()
-            if cfg["vcam"]["enabled"] and cfg["vcam"]["keep_running"]:
-                self._ensure_vcam(cfg)
+            self._ensure_vcam()
         user32.SetTimer(self.hwnd, TIMER_TRIM, 20000, None)
+        self._watch_cfg = (None, None)
+        user32.SetTimer(self.hwnd, TIMER_WATCH, 1000, None)
         trim_memory()
         msg = MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
@@ -235,6 +235,8 @@ class Tray:
         tip = f"{config.APP_NAME} · {cfg['active']}"
         if cfg["vcam"]["enabled"]:
             tip += " · Corrected camera on"
+        if cfg.get("paused"):
+            tip += " · Paused"
         return tip[:127]
 
     def update_tip(self):
@@ -258,8 +260,31 @@ class Tray:
         user32.SetTimer(self.hwnd, TIMER_APPLY, ms, None)
 
     def _ensure_vcam(self, cfg=None):
+        """Start the headless feeder when something needs the corrected picture: an app opened
+        AC310 Studio Camera, or the always-on OBS Virtual Camera output is enabled."""
         cfg = cfg or config.load()
-        if cfg["vcam"]["enabled"] and not mutex_exists(MUTEX_UI) and not mutex_exists(MUTEX_VCAM):
+        vc = cfg["vcam"]
+        if not vc["enabled"] or mutex_exists(MUTEX_UI) or mutex_exists(MUTEX_VCAM):
+            return
+        import nativecam
+        import vcam
+        obs = vc.get("obs", False) and vc["keep_running"] and vcam.installed()
+        if obs or (vc.get("native", True) and nativecam.consumer_active()):
+            spawn("--vcam")
+
+    def _watch(self):
+        """Once a second: has an app just opened AC310 Studio Camera? (A few microseconds.)"""
+        try:
+            m = os.path.getmtime(config.CONFIG)
+        except OSError:
+            return
+        if self._watch_cfg[0] != m:
+            cfg = config.load()
+            self._watch_cfg = (m, cfg["vcam"]["enabled"] and cfg["vcam"].get("native", True))
+        if not self._watch_cfg[1] or mutex_exists(MUTEX_UI) or mutex_exists(MUTEX_VCAM):
+            return
+        import nativecam
+        if nativecam.consumer_active():
             spawn("--vcam")
 
     def _menu(self):
@@ -274,6 +299,8 @@ class Tray:
         user32.AppendMenuW(m, MF_POPUP, sub, "Profile")
         user32.AppendMenuW(m, MF_STRING | (MF_CHECKED if cfg["vcam"]["enabled"] else 0), ID_VCAM,
                            "Corrected camera (no fisheye)")
+        user32.AppendMenuW(m, MF_STRING | (MF_CHECKED if cfg.get("paused") else 0), ID_PAUSE,
+                           "Pause camera (\u201cBe right back\u201d)")
         user32.AppendMenuW(m, MF_STRING, ID_APPLY, "Re-apply camera settings")
         user32.AppendMenuW(m, MF_STRING, ID_FOLDER, "Open captures folder")
         user32.AppendMenuW(m, MF_SEPARATOR, 0, None)
@@ -299,8 +326,12 @@ class Tray:
             config.save(cfg)            # a running window / feeder picks this up from the file
             self._ensure_vcam(cfg)
             self.update_tip()
-            self.notify("Corrected camera is on: pick “OBS Virtual Camera” in Zoom, Discord, Meet…"
+            self.notify("Corrected camera is on: pick “AC310 Studio Camera” in Zoom, Teams, Discord, Meet…"
                         if cfg["vcam"]["enabled"] else "Corrected camera is off")
+        elif cmd == ID_PAUSE:
+            cfg["paused"] = not cfg.get("paused")
+            config.save(cfg)
+            self.update_tip()
         elif cmd == ID_QUIT:
             user32.DestroyWindow(self.hwnd)
         elif cmd >= ID_PROFILE:
@@ -332,6 +363,9 @@ class Tray:
             self.apply_soon(4000)
             return 1
         if msg == WM_TIMER:
+            if wp == TIMER_WATCH:
+                self._watch()
+                return 0
             if wp == TIMER_APPLY:
                 user32.KillTimer(hwnd, TIMER_APPLY)
                 if not mutex_exists(MUTEX_UI):      # the window applies its own changes live

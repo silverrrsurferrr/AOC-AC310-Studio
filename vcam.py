@@ -16,8 +16,6 @@ import time
 import winreg
 from ctypes import wintypes as W
 
-import cv2
-import numpy as np
 
 NAME = "OBSVirtualCamVideo"
 STATE_INVALID, STATE_STARTING, STATE_READY, STATE_STOPPING = 0, 1, 2, 3
@@ -41,6 +39,12 @@ ERROR_ALREADY_EXISTS = 183
 
 def _align(n, a=32):
     return (n + a - 1) & ~(a - 1)
+
+
+def _np():
+    import cv2
+    import numpy as np
+    return cv2, np
 
 
 def installed():
@@ -82,6 +86,7 @@ class VirtualCamera:
             raise RuntimeError("OBS Virtual Camera is already in use (is OBS's own virtual camera running?)")
         self.ptr = k32.MapViewOfFile(self.handle, FILE_MAP_ALL_ACCESS, 0, 0, self.size)
         self.buf = (ctypes.c_ubyte * self.size).from_address(self.ptr)
+        cv2, np = _np()
         self.mem = np.frombuffer(self.buf, dtype=np.uint8)
         self.interval = int(10_000_000 / max(1, fps))
         self.inc = 0
@@ -94,6 +99,7 @@ class VirtualCamera:
 
     def send(self, bgr):
         """Write one BGR frame (any size; resized to the output size)."""
+        cv2, np = _np()
         if bgr.shape[1] != self.w or bgr.shape[0] != self.h:
             bgr = cv2.resize(bgr, (self.w, self.h), interpolation=cv2.INTER_AREA)
         i420 = cv2.cvtColor(bgr, cv2.COLOR_BGR2YUV_I420)

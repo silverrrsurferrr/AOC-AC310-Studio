@@ -125,30 +125,281 @@ function hwRow(key) {
 }
 
 // ------------------------------------------------------------------ pages
-const LOOKS = [
-  { name: "Natural", tone: { exposure: 0, gamma: 0, warmth: 0, tint: 0, vibrance: 0, vignette: 0 }, sw: "linear-gradient(135deg,#5b6b73,#b9a58e)" },
-  { name: "Warm", tone: { exposure: 4, gamma: 6, warmth: 30, tint: 4, vibrance: 10, vignette: 15 }, sw: "linear-gradient(135deg,#7a3f1d,#f0a35e)" },
-  { name: "Cool", tone: { exposure: 0, gamma: 0, warmth: -28, tint: -4, vibrance: 6, vignette: 10 }, sw: "linear-gradient(135deg,#1c3f66,#7fc3e6)" },
-  { name: "Punchy", tone: { exposure: 4, gamma: -8, warmth: 6, tint: 0, vibrance: 35, vignette: 25 }, sw: "linear-gradient(135deg,#7a1452,#ff8a3d)" },
-  { name: "Low light", tone: { exposure: 18, gamma: 40, warmth: 4, tint: 0, vibrance: 12, vignette: 30 }, sw: "linear-gradient(135deg,#0d1f2a,#3d6a5c)" },
-  { name: "Mono", tone: { exposure: 2, gamma: 0, warmth: 0, tint: 0, vibrance: -100, vignette: 20 }, sw: "linear-gradient(135deg,#1a1a1a,#d0d0d0)" },
-];
+// ------------------------------------------------------------------ v1.1 creative helpers
+const pm = (v) => (v > 0 ? "+" : "") + v;
+const deepAssign = (d, s) => { for (const k in s) { if (s[k] && typeof s[k] === "object" && !Array.isArray(s[k]) && d[k] && typeof d[k] === "object") deepAssign(d[k], s[k]); else d[k] = s[k]; } return d; };
 
 function setSection(section, values) {
-  Object.assign(prof()[section], values);
+  deepAssign(prof()[section], values);
   return API.set_section(section, values);
 }
 
-function lookGrid() {
-  const t = prof().tone;
-  const g = h(`<div class="presets"></div>`);
-  for (const L of LOOKS) {
-    const on = Object.keys(L.tone).every(k => (t[k] || 0) === L.tone[k]);
-    const b = h(`<div class="preset ${on ? "on" : ""}" style="--sw:${L.sw}"><span>${esc(L.name)}</span></div>`);
-    b.onclick = async () => { await setSection("tone", L.tone); render(); toast(`Look: ${L.name}`); };
-    g.appendChild(b);
+function seg(options, value, fn) {
+  const s = h(`<div class="seg"></div>`);
+  for (const [v, label] of options) {
+    const b = h(`<button class="${v === value ? "on" : ""}">${esc(label)}</button>`);
+    b.onclick = () => { $$("button", s).forEach(x => x.classList.remove("on")); b.classList.add("on"); fn(v); };
+    s.append(b);
   }
+  return s;
+}
+
+function selectRow(label, hint, options, value, fn) {
+  const r = h(`<div class="row"><div class="top" style="margin:0"><label>${esc(label)}${hint ? `<div class="hint" style="margin:3px 0 0;font-weight:400">${esc(hint)}</div>` : ""}</label></div></div>`);
+  const sel = h(`<select class="dd">${options.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("")}</select>`);
+  sel.value = value; sel.onchange = () => fn(sel.value);
+  $(".top", r).append(sel);
+  return r;
+}
+
+const SWATCHES = ["#1f2a30", "#0d0f12", "#f2f2f2", "#2ee59d", "#3d7bff", "#8b5cf6", "#ff5d8f", "#ffb547", "#00b140"];
+function colorRow(label, value, fn, swatches = SWATCHES) {
+  const r = h(`<div class="row"><div class="top" style="margin:0 0 2px"><label>${esc(label)}</label></div><div class="colors"></div></div>`);
+  const c = $(".colors", r);
+  const mark = (v) => $$("i", c).forEach(i => i.classList.toggle("on", i.dataset.c.toLowerCase() === String(v).toLowerCase()));
+  for (const s of swatches) { const i = h(`<i data-c="${s}" style="background:${s}"></i>`); i.onclick = () => { mark(s); inp.value = s; fn(s); }; c.append(i); }
+  const inp = h(`<input type="color" title="Any colour">`); inp.value = value || "#000000";
+  inp.oninput = () => { mark(inp.value); fn(inp.value); };
+  c.append(inp); mark(value);
+  return r;
+}
+
+function textRow(label, value, placeholder, fn) {
+  const r = h(`<div class="row"><div class="top" style="margin:0"><label>${esc(label)}</label></div><input class="field" maxlength="60"></div>`);
+  const inp = $("input", r); inp.value = value || ""; inp.placeholder = placeholder || "";
+  let t = 0; inp.oninput = () => { clearTimeout(t); t = setTimeout(() => fn(inp.value), 250); };
+  return r;
+}
+
+function footer(p, ...btns) { const f = $(".pf", p); f.append(...btns); }
+function resetBtn(section, label) {
+  const r = h(`<button class="btn small ghost">${icon("reset")}${esc(label)}</button>`);
+  r.onclick = async () => { prof()[section] = await API.reset_section(section); render(); toast("Reset"); };
+  return r;
+}
+
+async function loadThumbs(kind, force) {
+  S.thumbs = S.thumbs || {};
+  if (S.thumbs[kind] && !force) return S.thumbs[kind];
+  for (let i = 0; i < 20; i++) {          // the first camera frame may not be there yet
+    let r = null;
+    try { r = await API.thumbs(kind); } catch (e) { r = null; }
+    if (r && Object.keys(r).length) { S.thumbs[kind] = r; break; }
+    await new Promise(res => setTimeout(res, 1000));
+  }
+  return S.thumbs[kind] || {};
+}
+
+function panelHead(p, title, sub, chip) {
+  p.innerHTML = `<div class="ph"><h2>${title} ${chip || ""}</h2><p>${sub}</p></div><div class="pb"></div><div class="pf"></div>`;
+  return $(".pb", p);
+}
+
+// ------------------------------------------------------------------ Looks
+function lookGallery(compact) {
+  const cur = prof().tone.look || "Natural";
+  const g = h(`<div class="gallery ${compact ? "three" : ""}"></div>`);
+  const looks = S.info.library.looks.slice(0, compact ? 9 : 999);
+  for (const L of looks) {
+    const t = h(`<div class="tile shimmer ${L.name === cur ? "on" : ""}" data-n="${esc(L.name)}"><span>${esc(L.name)}</span></div>`);
+    t.onclick = async () => {
+      prof().tone = await API.apply_look(L.name);
+      $$(".tile", g).forEach(x => x.classList.toggle("on", x === t));
+      if (!compact && S.page === "look") render();
+      toast(`Look: ${L.name}`);
+    };
+    g.append(t);
+  }
+  loadThumbs("looks").then(th => $$(".tile", g).forEach(t => { const src = th[t.dataset.n]; if (src) { t.classList.remove("shimmer"); t.prepend(h(`<img src="${src}">`)); } }));
   return g;
+}
+
+function lookPanel(p) {
+  const T = prof().tone;
+  const b = panelHead(p, "Looks", "27 colour grades, previewed on your own picture. Fine-tune any of them below.", '<span class="chip blue">Software</span>');
+  b.append(lookGallery(false));
+  const tone = (label, key, o = {}) => row({ label, min: o.min ?? -100, max: o.max ?? 100, value: T[key] ?? 0, def: o.def ?? 0, fmt: o.fmt || pm, hint: o.hint, ends: o.ends, onInput: v => setSection("tone", { [key]: v }) });
+  b.append(h(`<div class="group">Light</div>`));
+  b.append(tone("Exposure", "exposure"), tone("Contrast", "contrast"), tone("Highlights", "highlights", { hint: "Pull back bright windows and lamps" }),
+    tone("Shadows", "gamma", { hint: "Lift dark areas" }), tone("Fade", "fade", { min: 0, fmt: v => v + "%", hint: "Matte, film-like blacks" }));
+  b.append(h(`<div class="group">Colour</div>`));
+  b.append(tone("Warmth", "warmth", { ends: ["Cool", "Warm"] }), tone("Tint", "tint", { ends: ["Green", "Magenta"] }), tone("Saturation", "saturation"), tone("Vibrance", "vibrance", { hint: "Boosts muted colours, protects skin tones" }));
+  b.append(h(`<div class="group">Split toning</div>`));
+  const hue = (v) => `<i style="display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;background:hsl(${v} 80% 55%)"></i>${v}°`;
+  const hueRow = (label, key) => { const r = row({ label, min: 0, max: 359, value: T[key] ?? 0, def: key === "split_shadow" ? 200 : 40, fmt: v => v + "°", onInput: v => setSection("tone", { [key]: v }) }); return r; };
+  b.append(tone("Amount", "split_amount", { min: 0, fmt: v => v + "%" }), hueRow("Shadow colour", "split_shadow"), hueRow("Highlight colour", "split_high"));
+  b.append(h(`<div class="group">Finish</div>`));
+  b.append(tone("Sharpen", "sharpen", { min: 0, fmt: v => v + "%" }), tone("Film grain", "grain", { min: 0, fmt: v => v + "%" }),
+    tone("Vignette", "vignette", { ends: ["Dark corners", "Brighter corners"], hint: "Right evens out the wide lens's darker corners" }),
+    tone("Sepia", "sepia", { min: 0, fmt: v => v + "%" }), tone("Infrared", "infrared", { min: 0, fmt: v => v + "%" }));
+  const rf = h(`<button class="btn small ghost">${icon("reset")}Refresh previews</button>`);
+  rf.onclick = async () => { await loadThumbs("looks", true); render(); };
+  footer(p, resetBtn("tone", "Reset look"), rf);
+}
+
+// ------------------------------------------------------------------ Effects
+function effectsPanel(p) {
+  const E = prof().effect;
+  const b = panelHead(p, "Effects", "Stylise your whole picture. Works everywhere the corrected camera goes.", '<span class="chip blue">Software</span>');
+  b.append(row({ label: "Strength", min: 0, max: 100, value: E.amount, def: 100, fmt: v => v + "%", ends: ["Subtle", "Full"], onInput: v => setSection("effect", { amount: v }) }));
+  const g = h(`<div class="gallery"></div>`);
+  for (const fx of S.info.library.effects) {
+    const t = h(`<div class="tile shimmer ${fx.id === E.name ? "on" : ""}" data-n="${fx.id}"><span>${esc(fx.name)}</span></div>`);
+    t.onclick = async () => { await setSection("effect", { name: fx.id }); $$(".tile", g).forEach(x => x.classList.toggle("on", x === t)); toast(fx.id === "none" ? "Effect off" : `Effect: ${fx.name}`); };
+    g.append(t);
+  }
+  loadThumbs("effects").then(th => $$(".tile", g).forEach(t => { const src = th[t.dataset.n]; if (src) { t.classList.remove("shimmer"); t.prepend(h(`<img src="${src}">`)); } }));
+  b.append(g);
+  b.append(callout("Effects stack with your <b>look</b>, <b>background</b> and <b>face</b> settings, so a cartoon with a blurred background just works."));
+  const rf = h(`<button class="btn small ghost">${icon("reset")}Refresh previews</button>`);
+  rf.onclick = async () => { await loadThumbs("effects", true); render(); };
+  footer(p, resetBtn("effect", "Turn off"), rf);
+}
+
+// ------------------------------------------------------------------ Background
+function bgPanel(p) {
+  const B = prof().background;
+  const b = panelHead(p, "Background", "Blur or replace what's behind you, with AI or a real green screen.", B.source === "chroma" ? '<span class="chip blue">Green screen</span>' : '<span class="chip">AI</span>');
+  const modes = [["off", "Off"], ["blur", "Blur"], ["image", "Image"], ["video", "Video"], ["color", "Colour"]];
+  const more = [["dim", "Dim"], ["colorpop", "Colour pop"], ["pixel", "Pixelate"], ["green", "Green"], ["blue", "Blue"]];
+  b.append(seg(modes, B.mode, async (m) => { await setSection("background", { mode: m }); render(); }));
+  b.append(seg(more, B.mode, async (m) => { await setSection("background", { mode: m }); render(); }));
+  if (B.mode === "blur") b.append(row({ label: "Blur", min: 5, max: 100, value: B.blur, def: 60, fmt: v => v + "%", ends: ["Soft", "Heavy"], onInput: v => setSection("background", { blur: v }) }));
+  if (B.mode === "color") b.append(colorRow("Colour", B.color, v => setSection("background", { color: v })));
+  if (B.mode === "image" || B.mode === "video") {
+    b.append(h(`<div class="group">${B.mode === "image" ? "Pictures" : "Videos"}</div>`));
+    const g = h(`<div class="gallery three"></div>`);
+    const items = S.info.library.backgrounds.filter(x => B.mode === "image" ? x.kind === "image" : x.kind === "video");
+    for (const it of items) {
+      const sel = B.mode === "image" ? B.image === it.id : B.video === it.id;
+      const t = h(`<div class="tile ${sel ? "on" : ""}"><img src="http://127.0.0.1:${S.info.port}${it.thumb}"><span>${esc(it.name)}</span>${it.custom ? `<button class="x" title="Remove">${icon("trash")}</button>` : ""}</div>`);
+      t.onclick = async (e) => {
+        if (e.target.closest(".x")) { e.stopPropagation(); const r = await API.delete_background(it.id); S.info.library = r.library; prof().background = r.background; render(); return; }
+        await setSection("background", B.mode === "image" ? { image: it.id } : { video: it.id });
+        $$(".tile", g).forEach(x => x.classList.toggle("on", x === t));
+      };
+      g.append(t);
+    }
+    const add = h(`<div class="tile add"><div>${icon("upload")}Add your own</div></div>`);
+    add.onclick = async () => { const r = await API.import_background(); if (r) { S.info.library = r.library; prof().background = r.background; render(); toast("Background added"); } };
+    g.append(add);
+    b.append(g);
+    if (B.mode === "video" && !items.length) b.append(callout("Add an MP4, MOV or WebM. It loops silently behind you."));
+  }
+  if (B.mode !== "off") {
+    b.append(h(`<div class="group">Cut-out</div>`));
+    b.append(seg([["ai", "AI (no green screen)"], ["chroma", "Real green screen"]], B.source, async (v) => { await setSection("background", { source: v }); render(); }));
+    if (B.source === "chroma") {
+      b.append(colorRow("Screen colour", B.key_color, v => setSection("background", { key_color: v }), ["#00b140", "#00ff00", "#0047bb", "#2b6cff"]));
+      b.append(row({ label: "Similarity", hint: "Raise until the whole screen disappears", min: 1, max: 100, value: B.similarity, def: 40, fmt: v => v + "%", onInput: v => setSection("background", { similarity: v }) }));
+      b.append(row({ label: "Smoothness", min: 0, max: 100, value: B.smoothness, def: 25, fmt: v => v + "%", onInput: v => setSection("background", { smoothness: v }) }));
+      b.append(row({ label: "Spill removal", hint: "Removes the green glow on hair and shoulders", min: 0, max: 100, value: B.spill, def: 60, fmt: v => v + "%", onInput: v => setSection("background", { spill: v }) }));
+    } else {
+      b.append(row({ label: "Edge softness", min: 0, max: 100, value: B.feather, def: 35, fmt: v => v + "%", onInput: v => setSection("background", { feather: v }) }));
+      b.append(row({ label: "Edge position", hint: "Shrink if background peeks through, grow if hair gets cut", min: -50, max: 50, value: B.edge, def: 0, fmt: pm, ends: ["Shrink", "Grow"], onInput: v => setSection("background", { edge: v }) }));
+      const st = S.status.stats || {};
+      if (st.matte_ms) b.append(h(`<div class="perf"><span>AI on ${esc(st.matte_device)} · ${st.matte_ms.toFixed(0)} ms</span></div>`));
+    }
+  }
+  footer(p, resetBtn("background", "Reset background"));
+}
+
+// ------------------------------------------------------------------ Face & masks
+function facePanel(p) {
+  const F = prof().face;
+  const b = panelHead(p, "Face & masks", "Auto framing that follows you, AR masks, touch-ups and privacy.", '<span class="chip">AI</span>');
+  b.append(h(`<div class="group">Auto framing</div>`));
+  b.append(toggleRow("Follow my face", "Smoothly zooms and pans to keep you centred, like a camera operator", F.track, async (on) => { await setSection("face", { track: on }); render(); }));
+  if (F.track) {
+    b.append(seg([["close", "Close-up"], ["head", "Head"], ["upper", "Upper body"], ["wide", "Wide"]], F.track_zoom, v => setSection("face", { track_zoom: v })));
+    b.append(row({ label: "Speed", min: 0, max: 100, value: F.track_speed, def: 50, fmt: v => v + "%", ends: ["Calm", "Snappy"], onInput: v => setSection("face", { track_speed: v }) }));
+    b.append(toggleRow("Fit everyone in", "With several people, frame the whole group", F.track_group, on => setSection("face", { track_group: on })));
+  }
+  b.append(h(`<div class="group">Masks</div>`));
+  const lib = S.info.library.masks;
+  const g = h(`<div class="gallery three"></div>`);
+  const none = h(`<div class="tile masks contain ${!F.mask ? "on" : ""}"><span>None</span></div>`);
+  none.onclick = async () => { await setSection("face", { mask: null }); render(); };
+  g.append(none);
+  for (const m of lib) {
+    const t = h(`<div class="tile masks contain ${F.mask === m.id ? "on" : ""}"><img src="http://127.0.0.1:${S.info.port}${m.thumb}"><span>${esc(m.name)}</span>${m.custom ? `<button class="x" title="Delete">${icon("trash")}</button>` : ""}</div>`);
+    t.onclick = async (e) => {
+      if (e.target.closest(".x")) { e.stopPropagation(); confirmBox(`Delete “${m.name}”?`, "Your own mask is removed from AC310 Studio.", "Delete", async () => { S.info.library = await API.delete_mask(m.id); if (F.mask === m.id) prof().face.mask = null; render(); }); return; }
+      await setSection("face", { mask: m.id }); render();
+    };
+    g.append(t);
+  }
+  const add = h(`<div class="tile add"><div>${icon("upload")}Your own</div></div>`);
+  add.onclick = async () => { const r = await API.import_mask(false); if (r && r.error) toast(r.error); else if (r) { S.info.library = r.library; prof().face.mask = r.id; render(); toast("Mask added. Fine-tune where it sits below"); } };
+  g.append(add);
+  b.append(g);
+  const custom = lib.find(m => m.custom && m.id === F.mask);
+  if (custom) {
+    const part = custom.def.parts[0];
+    b.append(h(`<div class="group">Fit “${esc(custom.name)}”</div>`));
+    const upd = (k, v) => { part[k] = v; API.update_mask(custom.id, { [k]: v }); };
+    b.append(seg([["eyes", "Eyes"], ["top", "Top of head"], ["nose", "Nose"], ["mouth", "Mouth"], ["chin", "Chin"], ["face", "Whole face"]], part.anchor, v => upd("anchor", v)));
+    b.append(row({ label: "Size", min: 0.5, max: 8, step: 0.1, value: part.width, def: 2.4, fmt: v => v.toFixed(1) + "×", onInput: v => upd("width", v) }));
+    b.append(row({ label: "Left / right", min: -2, max: 2, step: 0.05, value: part.dx, def: 0, fmt: v => v.toFixed(2), onInput: v => upd("dx", v) }));
+    b.append(row({ label: "Up / down", min: -3, max: 3, step: 0.05, value: part.dy, def: 0, fmt: v => v.toFixed(2), onInput: v => upd("dy", v) }));
+    b.append(row({ label: "Rotate", min: -45, max: 45, step: 1, value: part.rotate || 0, def: 0, fmt: v => v + "°", onInput: v => upd("rotate", v) }));
+  } else if (F.mask) {
+    b.append(toggleRow("Everyone in the picture", "Off puts the mask on the biggest face only", F.mask_all, on => setSection("face", { mask_all: on })));
+  }
+  b.append(callout("<b>Your own masks:</b> any PNG with a transparent background works best: glasses, hats, logos. A plain white background is removed automatically."));
+  b.append(h(`<div class="group">Touch-up</div>`));
+  b.append(row({ label: "Smooth skin", min: 0, max: 100, value: F.beauty, def: 0, fmt: v => v + "%", onInput: v => setSection("face", { beauty: v }) }));
+  b.append(row({ label: "Face light", hint: "A soft key light on your face, like a ring light", min: 0, max: 100, value: F.light, def: 0, fmt: v => v + "%", onInput: v => setSection("face", { light: v }) }));
+  b.append(row({ label: "Spotlight", hint: "Darkens everything except you", min: 0, max: 100, value: F.spotlight, def: 0, fmt: v => v + "%", onInput: v => setSection("face", { spotlight: v }) }));
+  b.append(h(`<div class="group">Privacy</div>`));
+  b.append(seg([["off", "Off"], ["blur", "Blur faces"], ["pixelate", "Pixelate faces"]], F.anonymize, v => setSection("face", { anonymize: v })));
+  const st = S.status.stats || {};
+  if (st.faces !== undefined) b.append(h(`<div class="perf"><span>${st.faces} face${st.faces === 1 ? "" : "s"} found</span>${st.face_ms ? `<span>${st.face_ms.toFixed(0)} ms</span>` : ""}</div>`));
+  footer(p, resetBtn("face", "Reset face"));
+}
+
+// ------------------------------------------------------------------ Overlays
+function overlayPanel(p) {
+  const O = prof().overlay;
+  const b = panelHead(p, "Overlays", "Name tags, a clock, your logo and frames: broadcast polish for every call.", "");
+  b.append(colorRow("Accent colour", O.accent, v => setSection("overlay", { accent: v }), ["#2ee59d", "#3d7bff", "#8b5cf6", "#ff5d8f", "#ffb547", "#ff5468", "#f2f2f2"]));
+  b.append(h(`<div class="group">Name tag</div>`));
+  const LT = O.lower_third;
+  b.append(toggleRow("Show name tag", "A lower-third with your name and role", LT.enabled, async on => { await setSection("overlay", { lower_third: { enabled: on } }); render(); }));
+  if (LT.enabled) {
+    b.append(textRow("Name", LT.name, "Your name", v => setSection("overlay", { lower_third: { name: v } })));
+    b.append(textRow("Title", LT.title, "Role, company or pronouns", v => setSection("overlay", { lower_third: { title: v } })));
+    b.append(seg([["modern", "Modern"], ["bold", "Bold"], ["neon", "Neon"], ["minimal", "Minimal"]], LT.style, v => setSection("overlay", { lower_third: { style: v } })));
+    b.append(seg([["left", "Left"], ["center", "Centre"]], LT.position, v => setSection("overlay", { lower_third: { position: v } })));
+  }
+  b.append(h(`<div class="group">Clock</div>`));
+  const C = O.clock;
+  b.append(toggleRow("Show clock", null, C.enabled, async on => { await setSection("overlay", { clock: { enabled: on } }); render(); }));
+  if (C.enabled) {
+    b.append(seg([["top-left", "Top left"], ["top-right", "Top right"], ["bottom-right", "Bottom right"]], C.position, v => setSection("overlay", { clock: { position: v } })));
+    b.append(toggleRow("24-hour", null, C.h24, on => setSection("overlay", { clock: { h24: on } })));
+    b.append(toggleRow("Show date", null, C.date, on => setSection("overlay", { clock: { date: on } })));
+  }
+  b.append(h(`<div class="group">Logo</div>`));
+  const LG = O.logo;
+  const lr = toggleRow("Show logo", LG.path ? LG.path.split(/[\\/]/).pop() : "Pick a PNG, ideally with transparency", LG.enabled, async on => { if (on && !LG.path) { const r = await API.pick_logo(); if (r) prof().overlay = r; } else await setSection("overlay", { logo: { enabled: on } }); render(); });
+  b.append(lr);
+  if (LG.enabled) {
+    const pick = h(`<button class="btn small ghost" style="margin-top:4px">${icon("upload")}Choose another image</button>`);
+    pick.onclick = async () => { const r = await API.pick_logo(); if (r) { prof().overlay = r; render(); } };
+    b.append(pick);
+    b.append(seg([["top-left", "Top left"], ["top-right", "Top right"], ["bottom-left", "Bottom left"], ["bottom-right", "Bottom right"]], LG.position, v => setSection("overlay", { logo: { position: v } })));
+    b.append(row({ label: "Size", min: 4, max: 40, value: LG.size, def: 14, fmt: v => v + "%", onInput: v => setSection("overlay", { logo: { size: v } }) }));
+    b.append(row({ label: "Opacity", min: 10, max: 100, value: LG.opacity, def: 85, fmt: v => v + "%", onInput: v => setSection("overlay", { logo: { opacity: v } }) }));
+  }
+  b.append(h(`<div class="group">Frame</div>`));
+  const BD = O.border;
+  b.append(seg([["none", "None"], ["rounded", "Rounded"], ["neon", "Neon"], ["film", "Film"], ["vignette", "Soft"], ["polaroid", "Polaroid"]], BD.style, async v => { await setSection("overlay", { border: { style: v } }); render(); }));
+  if (BD.style === "polaroid") b.append(textRow("Caption", BD.caption, "Written under the photo", v => setSection("overlay", { border: { caption: v } })));
+  b.append(h(`<div class="group">Be right back</div>`));
+  b.append(textRow("Pause message", S.cfg.pause_text, "Be right back", v => { S.cfg.pause_text = v; API.set_pause(S.cfg.paused, v); }));
+  b.append(callout("Press <b>B</b> or the <b>Be right back</b> button to freeze your camera behind this card, in every app at once."));
+  footer(p, resetBtn("overlay", "Reset overlays"));
 }
 
 const PAGES = {
@@ -167,7 +418,7 @@ const PAGES = {
         for (const k of ["exposure", "brightness"]) if (S.device.caps[k]) b.append(hwRow(k));
       }
       b.append(h(`<div class="group">Look</div>`));
-      b.append(lookGrid());
+      b.append(lookGallery(true));
       const f = $(".pf", p);
       const r1 = h(`<button class="btn small ghost">${icon("lens")}Calibrate lens</button>`); r1.onclick = openCalibration;
       const r2 = h(`<button class="btn small ghost">${icon("vcam")}Use in other apps</button>`); r2.onclick = () => go("vcam");
@@ -245,77 +496,98 @@ const PAGES = {
       f.append(r);
     },
   },
-  look: {
-    title: "Look", sub: "Colour and tone, applied on top of the camera's own settings",
-    panel(p) {
-      const T = prof().tone;
-      p.innerHTML = `<div class="ph"><h2>Looks <span class="chip blue">Software</span></h2><p>Pick a starting point, then fine-tune.</p></div><div class="pb"></div><div class="pf"></div>`;
-      const b = $(".pb", p);
-      b.append(lookGrid());
-      const pm = (v) => (v > 0 ? "+" : "") + v;
-      b.append(h(`<div class="group">Tone</div>`));
-      b.append(row({ label: "Exposure", min: -100, max: 100, value: T.exposure, def: 0, fmt: pm, onInput: v => setSection("tone", { exposure: v }) }));
-      b.append(row({ label: "Shadows", hint: "Lift dark areas without blowing out windows", min: -100, max: 100, value: T.gamma, def: 0, fmt: pm, onInput: v => setSection("tone", { gamma: v }) }));
-      b.append(h(`<div class="group">Colour</div>`));
-      b.append(row({ label: "Warmth", min: -100, max: 100, value: T.warmth, def: 0, fmt: pm, ends: ["Cool", "Warm"], onInput: v => setSection("tone", { warmth: v }) }));
-      b.append(row({ label: "Tint", min: -100, max: 100, value: T.tint, def: 0, fmt: pm, ends: ["Green", "Magenta"], onInput: v => setSection("tone", { tint: v }) }));
-      b.append(row({ label: "Vibrance", min: -100, max: 100, value: T.vibrance, def: 0, fmt: pm, onInput: v => setSection("tone", { vibrance: v }) }));
-      b.append(h(`<div class="group">Lens</div>`));
-      b.append(row({ label: "Corner brightening", hint: "Evens out the darker corners of a wide lens", min: 0, max: 100, value: T.vignette, def: 0, fmt: v => v + "%", onInput: v => setSection("tone", { vignette: v }) }));
-      const f = $(".pf", p);
-      const r = h(`<button class="btn small ghost">${icon("reset")}Reset look</button>`);
-      r.onclick = async () => { prof().tone = await API.reset_section("tone"); render(); };
-      f.append(r);
-    },
-  },
-  vcam: { title: "Corrected camera", sub: "Use the de-fisheyed picture in Zoom, Discord, Meet, Teams on the web, OBS…", page: renderVcam },
+  look: { title: "Looks", sub: "Colour grades, previewed live on your own picture", panel: lookPanel },
+  effects: { title: "Effects", sub: "Cartoon, comic, VHS, thermal, kaleidoscope and more, live", panel: effectsPanel },
+  background: { title: "Background", sub: "Blur, replace or key out your background, no green screen needed", panel: bgPanel },
+  face: { title: "Face & masks", sub: "Auto framing that follows you, AR masks and touch-ups", panel: facePanel },
+  overlays: { title: "Overlays", sub: "Name tag, clock, logo, frames and a “Be right back” card", panel: overlayPanel },
+  vcam: { title: "Corrected camera", sub: "Your corrected, styled picture as a camera in Zoom, Teams, Discord, Meet, OBS…", page: renderVcam },
   profiles: { title: "Profiles", sub: "Complete setups: camera settings, lens, framing and look, switched in one click", page: renderProfiles },
   settings: { title: "Settings", sub: "Startup, background behaviour, capture quality", page: renderSettings },
 };
-const ORDER = ["live", "image", "lens", "framing", "look", "vcam", "profiles", "settings"];
+const ORDER = ["live", "image", "lens", "framing", "look", "effects", "background", "face", "overlays", "vcam", "profiles", "settings"];
 
 // ------------------------------------------------------------------ full pages
 function renderVcam(pg) {
-  const on = S.cfg.vcam.enabled, st = S.status;
+  const V = S.cfg.vcam, on = V.enabled, st = S.status, cam = S.info.camera || {};
   pg.innerHTML = "";
+  const nativeReady = cam.installed && V.native;
+  const camName = nativeReady ? "AC310 Studio Camera" : "OBS Virtual Camera";
   const hero = h(`<div class="card hero ${on ? "on" : ""}">
     <div class="big">${icon("vcam")}</div>
     <div style="flex:1;position:relative">
       <h2>${on ? "Corrected camera is on" : "Corrected camera is off"}</h2>
-      <p>${on ? 'In your video app, choose <b style="color:#fff">OBS Virtual Camera</b> as the camera. It shows the AC310 with the fisheye removed, framed and colour-graded exactly like the preview here.'
-        : "Turn it on to send the corrected picture to other apps. Your hardware settings (exposure, colour…) already reach every app without it."}</p>
+      <p>${on ? `In your video app, choose <b style="color:#fff">${camName}</b> as the camera. It shows the AC310 with the fisheye removed, plus your look, effects, background, mask and overlays, exactly like the preview here.`
+        : "Turn it on to send everything you set up here to other apps. Your hardware settings (exposure, colour…) already reach every app without it."}</p>
       <div style="display:flex;gap:10px;align-items:center"></div>
     </div></div>`);
   const btn = h(`<button class="btn ${on ? "" : "primary"}">${on ? "Turn off" : "Turn on corrected camera"}</button>`);
   btn.onclick = toggleVcam;
   $("div[style*='display:flex']", hero).append(btn);
   pg.append(hero);
-  if (!S.info.vcam_installed) pg.append(callout("The virtual camera driver comes with <b>OBS Studio</b>, which isn't installed on this PC. Install OBS Studio (free), then come back here. OBS itself never needs to run.", true));
   const g = h(`<div class="grid2" style="margin-top:20px"></div>`);
-  const a = h(`<div class="card section"><h3>Status</h3><p>Live numbers from the output.</p>
-    <div class="stat"><div><small>State</small><b style="color:${on ? (st.vcam ? "var(--accent)" : "var(--warn)") : "var(--sub)"}">${on ? (st.vcam ? "Streaming" : "Starting") : "Off"}</b></div>
-    <div><small>Output</small><b>${S.cfg.vcam.width}×${S.cfg.vcam.height}</b></div><div><small>Rate</small><b>${on && st.vcam ? (st.vcam_fps || 0).toFixed(0) + " fps" : "—"}</b></div></div>
+
+  // the built-in camera
+  const n = h(`<div class="card section"><h3>AC310 Studio Camera <span class="chip">Built in</span></h3>
+    <p>AC310 Studio's own camera. Works in every app, including the Windows Camera app and the new Teams. OBS isn't needed.</p>
+    <div class="stat"><div><small>Driver</small><b style="color:${cam.installed ? "var(--accent)" : "var(--sub)"}">${!cam.supported ? "Needs Windows 11" : cam.installed ? (cam.needs_update ? "Update ready" : "Installed") : "Not installed"}</b></div>
+      <div><small>In use by an app</small><b>${st.stats && st.stats.consumer ? st.stats.consumer.join("×") : "No"}</b></div></div>
+    <div class="line" style="margin-top:12px"><div class="l"><b>Send to AC310 Studio Camera</b><span>Starts by itself whenever an app opens the camera</span></div></div>
+    <div class="subrow"></div></div>`);
+  $(".line", n).append(sw(V.native, async v => { S.cfg.vcam = await API.set_vcam_targets(v, null); renderVcam(pg); }));
+  const sr = $(".subrow", n);
+  if (cam.supported && (!cam.installed || cam.needs_update)) {
+    const ib = h(`<button class="btn small primary">${icon("download")}${cam.installed ? "Update camera driver" : "Install AC310 Studio Camera"}</button>`);
+    ib.onclick = async () => {
+      ib.disabled = true; ib.textContent = "Waiting for Windows…";
+      const r = await API.cam_install();
+      S.info.camera = r.state || S.info.camera;
+      toast(r.ok ? "AC310 Studio Camera installed: pick it in any app" : (r.error || "Not installed"));
+      renderVcam(pg);
+    };
+    sr.append(ib);
+  } else if (cam.installed) {
+    const ub = h(`<button class="btn small ghost danger">Uninstall</button>`);
+    ub.onclick = () => confirmBox("Remove AC310 Studio Camera?", "Apps won't see it any more. You can reinstall it here at any time.", "Remove", async () => { const r = await API.cam_uninstall(); S.info.camera = r.state; renderVcam(pg); });
+    sr.append(ub);
+  }
+  if (cam.supported && !cam.installed) n.append(callout("Installing asks Windows for permission once (an admin prompt). It adds a small camera driver; nothing runs until an app opens the camera."));
+  g.append(n);
+
+  // status
+  const a = h(`<div class="card section"><h3>Output</h3><p>What your apps are getting right now.</p>
+    <div class="stat"><div><small>State</small><b style="color:${on ? (st.vcam ? "var(--accent)" : "var(--warn)") : "var(--sub)"}">${on ? (st.vcam ? "Streaming" : "Ready") : "Off"}</b></div>
+    <div><small>Rate</small><b>${on && st.vcam ? (st.vcam_fps || 0).toFixed(0) + " fps" : "—"}</b></div><div><small>Effects</small><b>${st.stats && st.stats.render_ms ? st.stats.render_ms.toFixed(0) + " ms" : "—"}</b></div></div>
     ${st.vcam_error ? `<div class="callout warn" style="margin-top:14px">${icon("info")}<div>${esc(st.vcam_error)}</div></div>` : ""}
-    <div class="line" style="margin-top:12px"><div class="l"><b>Output resolution</b><span>What other apps receive</span></div></div>
-    <div class="line"><div class="l"><b>Keep running when this window is closed</b><span>A lightweight feeder keeps the corrected camera available</span></div></div>
+    ${!cam.installed && S.info.vcam_installed ? `<div class="callout" style="margin-top:14px">${icon("info")}<div>Until AC310 Studio Camera is installed, the picture goes to <b>OBS Virtual Camera</b> instead.</div></div>` : ""}
   </div>`);
-  const sel = h(`<select class="dd"><option value="1280x720x30">1280 × 720 · 30 fps (recommended, light)</option><option value="1920x1080x30">1920 × 1080 · 30 fps</option></select>`);
-  sel.value = `${S.cfg.vcam.width}x${S.cfg.vcam.height}x${S.cfg.vcam.fps}`;
-  sel.onchange = async () => { const [w, hh, f] = sel.value.split("x"); S.cfg.vcam = await API.set_vcam_format(+w, +hh, +f); toast("Output format changed"); };
-  const lines = $$(".line", a);
-  lines[0].append(sel);
-  lines[1].append(sw(S.cfg.vcam.keep_running, (v) => { S.cfg.vcam.keep_running = v; API.set_setting("vcam_keep_running", v); }));
-  const b = h(`<div class="card section"><h3>How to use it</h3><p>Once, in each app.</p>
-    <ol class="steps"><li>Turn the corrected camera on (here or from the tray icon).</li><li>Open your video app's camera / video settings.</li><li>Pick <b>OBS Virtual Camera</b> instead of “webcam AC310”.</li></ol>
-    <div class="apps"><span>Zoom</span><span>Discord</span><span>Google Meet</span><span>Teams (web)</span><span>Slack</span><span>OBS Studio</span><span>Chrome / Edge</span></div>
-    <div class="callout" style="margin-top:16px">${icon("info")}<div>Apps that only list built-in Windows cameras (the Windows Camera app, new Teams desktop) can't see virtual cameras. For those, hardware settings still apply.</div></div></div>`);
-  g.append(a, b);
+  if (S.info.vcam_installed) {
+    const adv = h(`<details class="adv"><summary>OBS Studio (optional)</summary>
+      <div class="line"><div class="l"><b>Also send to OBS Virtual Camera</b><span>Only needed for OBS scenes or apps that can't see AC310 Studio Camera</span></div></div>
+      <div class="line"><div class="l"><b>OBS output size</b><span>The size OBS Virtual Camera sends</span></div></div>
+      <div class="line"><div class="l"><b>Keep it running when this window is closed</b><span>AC310 Studio Camera always starts on demand by itself</span></div></div></details>`);
+    adv.open = !!V.obs;
+    const lines = $$(".line", adv);
+    lines[0].append(sw(V.obs, async v => { S.cfg.vcam = await API.set_vcam_targets(null, v); }));
+    const sel = h(`<select class="dd"><option value="1280x720x30">1280 × 720 · 30 fps</option><option value="1920x1080x30">1920 × 1080 · 30 fps</option></select>`);
+    sel.value = `${V.width}x${V.height}x${V.fps}`;
+    sel.onchange = async () => { const [w, hh, f] = sel.value.split("x"); S.cfg.vcam = await API.set_vcam_format(+w, +hh, +f); toast("Output format changed"); };
+    lines[1].append(sel);
+    lines[2].append(sw(V.keep_running, (v) => { S.cfg.vcam.keep_running = v; API.set_setting("vcam_keep_running", v); }));
+    a.append(adv);
+  }
+  g.append(a);
+  const b = h(`<div class="card section" style="grid-column:1/-1"><h3>How to use it</h3><p>Once, in each app.</p>
+    <ol class="steps"><li>Turn the corrected camera on (here or from the tray icon).</li><li>Open your video app's camera / video settings.</li><li>Pick <b>${camName}</b> instead of “webcam AC310”.</li></ol>
+    <div class="apps"><span>Zoom</span><span>Microsoft Teams</span><span>Discord</span><span>Google Meet</span><span>Windows Camera</span><span>Slack</span><span>Chrome / Edge</span></div>
+    <div class="callout" style="margin-top:16px">${icon("info")}<div>With the window closed, the tray icon starts the corrected picture by itself as soon as an app opens AC310 Studio Camera, and stops it again afterwards.</div></div></div>`);
+  g.append(b);
   pg.append(g);
 }
 
 function swatchFor(p) {
-  const L = LOOKS.find(L => Object.keys(L.tone).every(k => (p.tone[k] || 0) === L.tone[k]) && L.name !== "Natural");
-  if (L) return L.sw;
+  const th = S.thumbs && S.thumbs.looks && S.thumbs.looks[p.tone.look || "Natural"];
+  if (th) return `center/cover url(${th})`;
   let hsh = 0; for (const c of p.name) hsh = (hsh * 31 + c.charCodeAt(0)) % 360;
   const t = p.tone, w = t.warmth || 0, v = t.vibrance || 0;
   const hue1 = (hsh + 180 - w) % 360, hue2 = (hsh + 20 + w * .3) % 360, s = Math.max(5, 45 + v * .4);
@@ -389,9 +661,52 @@ function renderSettings(pg) {
   fr.onclick = () => confirmBox("Restore defaults?", `Resets “${c.active}” and the camera to factory settings.`, "Restore", async () => { apply(await API.factory_reset()); toast("Defaults restored"); });
   const qa = h(`<button class="btn small ghost danger">Quit</button>`); qa.onclick = () => API.quit_all();
   $$(".line", e)[0].append(fr); $$(".line", e)[1].append(qa);
-  g.append(a, b, cdev, e);
+  const u = h(`<div class="card section"><h3>Updates</h3><p>New versions come from this app's GitHub releases and are checked against GitHub's checksum before installing.</p>
+    <div class="stat"><div><small>This version</small><b>${esc(S.info.version)}</b></div><div><small>Latest</small><b id="ulatest">…</b></div></div>
+    <div id="ustate"></div>
+    <div class="line" style="margin-top:12px"><div class="l"><b>Check for updates automatically</b><span>One small request to GitHub when the window opens</span></div></div>
+    <div class="line"><div class="l"><b>Install updates automatically</b><span>Downloads and restarts the app by itself when a new version is out</span></div></div>
+    <div class="subrow"></div></div>`);
+  const ul = $$(".line", u);
+  API.update_state().then(us => {
+    ul[0].append(sw(us.auto_check, v => API.set_update_opt("auto_check", v)));
+    ul[1].append(sw(us.auto_install, v => API.set_update_opt("auto_install", v)));
+    drawUpdate(u, us);
+    if (!us.checked && us.auto_check) API.update_check().then(r => drawUpdate(u, r));
+  });
+  g.append(a, b, cdev, u, e);
   pg.append(g);
 }
+
+function drawUpdate(card, us) {
+  if (!card.isConnected && S.page !== "settings") return;
+  $("#ulatest", card).textContent = us.latest || (us.status === "checking" ? "Checking…" : "—");
+  const st = $("#ustate", card), sr = $(".subrow", card);
+  const msg = { uptodate: "You're on the latest version.", available: `Version ${us.latest} is available.`, downloading: "Downloading the update…", installing: "Installing: the app restarts in a moment.", error: us.error, checking: "Checking GitHub…" }[us.status];
+  st.innerHTML = msg ? `<div class="callout ${us.status === "error" ? "warn" : ""}" style="margin-bottom:0">${icon("info")}<div>${esc(msg)}${us.status === "downloading" ? `<div class="bar"><i style="width:${(us.progress * 100).toFixed(0)}%"></i></div>` : ""}</div></div>` : "";
+  if (us.status === "available" && us.notes) st.append(h(`<div class="notes">${esc(us.notes)}</div>`));
+  sr.innerHTML = "";
+  const chk = h(`<button class="btn small ghost">${icon("reset")}Check now</button>`);
+  chk.onclick = async () => { drawUpdate(card, { ...us, status: "checking" }); drawUpdate(card, await API.update_check()); };
+  const inst = h(`<button class="btn small primary">${icon("download")}Update now</button>`);
+  inst.onclick = () => startUpdate(card);
+  if (us.status === "available") sr.append(us.can_install ? inst : h(`<button class="btn small primary">Open download page</button>`));
+  if (us.status === "available" && !us.can_install) sr.lastChild.onclick = () => API.open_url(us.page);
+  if (!["downloading", "installing", "checking"].includes(us.status)) sr.append(chk);
+}
+
+let updT = 0;
+async function startUpdate(card) {
+  await API.update_install();
+  clearInterval(updT);
+  updT = setInterval(async () => {
+    const us = await API.update_state();
+    if (card && card.isConnected) drawUpdate(card, us);
+    else if (us.status === "downloading") toast(`Downloading update… ${(us.progress * 100).toFixed(0)}%`);
+    if (us.status === "error") { clearInterval(updT); toast(us.error); }
+  }, 500);
+}
+window.autoUpdate = () => { toast("Installing the new version of AC310 Studio…"); startUpdate(null); };
 
 // ------------------------------------------------------------------ dialogs
 function modal(html, cls = "") {
@@ -477,6 +792,7 @@ function initStage() {
   $("#tGrid").onclick = () => setGrid(S.grid === "off" ? "thirds" : S.grid === "thirds" ? "lines" : "off");
   $("#tMirror").onclick = async () => { const v = !prof().framing.mirror; await setSection("framing", { mirror: v }); $("#tMirror").classList.toggle("on", v); if (S.page === "framing") render(); };
   $("#tSnap").onclick = snapshot;
+  $("#tPause").onclick = togglePause;
   $("#tRec").onclick = async () => { const r = await API.toggle_record(); if (r.error) toast(r.error); else if (!r.recording) toast("Video saved", "Show", () => API.open_captures(r.path)); };
   $("#tFolder").onclick = () => API.open_captures();
   $("#tFull").onclick = () => document.fullscreenElement ? document.exitFullscreen() : $("#viewport").requestFullscreen();
@@ -489,6 +805,12 @@ function fitFrame() {
   let w = W, hh = W / ar; if (hh > H) { hh = H; w = H * ar; }
   fr.style.width = w + "px"; fr.style.height = hh + "px"; fr.style.aspectRatio = "auto";
   drawOverlay();
+}
+async function togglePause() {
+  const r = await API.set_pause(!S.cfg.paused);
+  S.cfg.paused = r.paused;
+  $("#tPause").classList.toggle("paused", r.paused);
+  toast(r.paused ? `Paused: everyone sees “${r.pause_text}”` : "Camera back on");
 }
 async function snapshot() {
   const p = await API.snapshot();
@@ -506,8 +828,11 @@ async function poll() {
       S.cfg.active = st.active; const r = await API.select_profile(st.active, false); if (r) apply(r, true);
     }
     const chip = $("#livechip");
-    chip.className = "livechip" + (st.vcam ? " vcam" : st.camera === "live" ? " live" : "");
-    chip.querySelector("span").textContent = st.camera === "live" ? (st.vcam ? `LIVE · VIRTUAL CAM · ${Math.round(st.fps)} FPS` : `LIVE · ${Math.round(st.fps)} FPS`)
+    chip.className = "livechip" + (st.paused ? " paused" : st.vcam ? " vcam" : st.camera === "live" ? " live" : "");
+    S.cfg.paused = st.paused;
+    $("#tPause").classList.toggle("paused", !!st.paused);
+    $("#tPause span").textContent = st.paused ? "Resume camera" : "Be right back";
+    chip.querySelector("span").textContent = st.paused ? "PAUSED · BE RIGHT BACK" : st.camera === "live" ? (st.vcam ? `LIVE · VIRTUAL CAM · ${Math.round(st.fps)} FPS` : `LIVE · ${Math.round(st.fps)} FPS`)
       : st.camera === "busy" ? "CAMERA IN USE" : st.camera === "missing" ? "NO CAMERA" : "CONNECTING";
     const conn = $("#pconn");
     conn.className = "pill " + (st.camera === "live" ? "ok" : st.camera === "busy" ? "warn" : st.camera === "missing" ? "bad" : "");
@@ -525,7 +850,7 @@ async function poll() {
     if (st.camera !== "live") {
       $("#ering").classList.toggle("stop", st.camera !== "starting");
       $("#etitle").textContent = st.camera === "busy" ? "Another app is using the camera" : st.camera === "missing" ? "The AC310 isn't connected" : "Starting the camera…";
-      $("#etext").textContent = st.camera === "busy" ? "Close it to see the preview here. Tip: turn on Corrected camera and pick “OBS Virtual Camera” in that app, then both can run at once."
+      $("#etext").textContent = st.camera === "busy" ? "Close it to see the preview here. Tip: turn on Corrected camera and pick “AC310 Studio Camera” in that app, then both can run at once."
         : st.camera === "missing" ? "Plug it into a USB port. It's picked up automatically." : "";
     }
     if (String(st.size) !== lastSize) { lastSize = String(st.size); fitFrame(); }
@@ -559,7 +884,7 @@ async function toggleVcam() {
   const r = await API.set_vcam(want);
   S.cfg.vcam.enabled = want && r.ok;
   if (!r.ok && want) toast(r.error || "Couldn't start the corrected camera");
-  else toast(want ? "Corrected camera on: choose “OBS Virtual Camera” in your app" : "Corrected camera off");
+  else toast(want ? `Corrected camera on: choose “${S.info.camera && S.info.camera.installed && S.cfg.vcam.native ? "AC310 Studio Camera" : "OBS Virtual Camera"}” in your app` : "Corrected camera off");
   render();
 }
 function apply(r, quiet) {
@@ -602,12 +927,13 @@ async function boot() {
   $("#primary").onclick = toggleVcam;
   $("#modal").addEventListener("mousedown", (e) => { if (e.target.id === "modal") { clearInterval(calT); API.calib_cancel(); closeModal(); } });
   document.addEventListener("keydown", (e) => {
-    if (e.target.tagName === "INPUT") return;
-    if (e.ctrlKey && /^[1-8]$/.test(e.key)) { e.preventDefault(); go(ORDER[+e.key - 1]); return; }
+    if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+    if (e.ctrlKey && /^[1-9]$/.test(e.key)) { e.preventDefault(); go(ORDER[+e.key - 1]); return; }
     if (e.ctrlKey || e.altKey) return;
     const k = e.key.toLowerCase();
     if (k === "c") setCompare(!S.compare);
     else if (k === "g") $("#tGrid").click();
+    else if (k === "b") togglePause();
     else if (e.key === " " && !e.target.closest(".slider")) { e.preventDefault(); snapshot(); }
     else if (e.key === "Escape") closeModal();
   });
@@ -617,5 +943,7 @@ async function boot() {
   setGrid(/lines/.test(info.start_view) ? "lines" : /thirds/.test(info.start_view) ? "thirds" : "off");
   if (/compare/.test(info.start_view)) setCompare(true);
   poll(); setInterval(poll, 600);
+  if (info.updated) toast(`Updated to AC310 Studio ${info.version}`);
+  loadThumbs("looks");
 }
 window.addEventListener("pywebviewready", boot);

@@ -25,6 +25,18 @@ VCAM_STOP = "Local\\AC310Studio.VCamStop"
 
 # ---------------------------------------------------------------- small helpers shared by modes
 
+VIDEO_EXT = (".mp4", ".mov", ".webm", ".avi", ".mkv", ".m4v")
+
+
+def _deep_update(dst, src):
+    for k, v in src.items():
+        if isinstance(v, dict) and isinstance(dst.get(k), dict):
+            _deep_update(dst[k], v)
+        else:
+            dst[k] = v
+    return dst
+
+
 def apply_profile(cfg=None):
     import comtypes
     import uvc
@@ -71,6 +83,8 @@ def set_startup(cfg):
 # ---------------------------------------------------------------- headless corrected camera
 
 def run_vcam():
+    """Headless corrected camera while the window is closed. Runs only while something needs
+    it: an app has AC310 Studio Camera open, or the always-on OBS Virtual Camera output is on."""
     import time
     import service
     kernel32.CreateMutexW(None, False, service.MUTEX_VCAM)
@@ -81,28 +95,40 @@ def run_vcam():
     cfg = config.load()
     if not cfg["vcam"]["enabled"]:
         return
-    # headless: capture no larger than the output (MJPEG decode is the main cost)
-    vc = cfg["vcam"]
-    if cfg["capture"]["width"] > vc["width"]:
-        cfg["capture"] = {"width": vc["width"], "height": vc["height"], "fps": vc["fps"]}
+    if cfg["capture"]["width"] > 1920:          # headless: 1080p is plenty (MJPEG decode is the main cost)
+        cfg["capture"] = {"width": 1920, "height": 1080, "fps": 30}
     eng = engine.Engine(cfg, preview=False)
     if not eng.set_vcam(True):
         service.send_to_tray("notify:" + (eng.vcam_error or "Corrected camera could not start"))
         eng.close()
         return
     mtime = os.path.getmtime(config.CONFIG) if os.path.exists(config.CONFIG) else 0
+    idle_since = None
+    started = time.time()
     while kernel32.WaitForSingleObject(stop, 500) != 0:
         try:
             m = os.path.getmtime(config.CONFIG)
         except OSError:
-            continue
+            m = mtime
         if m != mtime:
             mtime = m
-            cfg = config.load()
-            if not cfg["vcam"]["enabled"]:
+            new = config.load()
+            if not new["vcam"]["enabled"]:
                 break
-            eng.cfg["vcam"] = cfg["vcam"]
+            new["capture"] = cfg["capture"]
+            cfg.clear()
+            cfg.update(new)
             eng.set_profile(config.active_profile(cfg))
+            want_obs = cfg["vcam"].get("obs", False)
+            if want_obs != (eng.vcam is not None) or cfg["vcam"].get("native", True) != eng.native_on:
+                eng.set_vcam(True)
+        obs_on = eng.vcam is not None and cfg["vcam"]["keep_running"]
+        if obs_on or eng.consumer() is not None or time.time() - started < 15:
+            idle_since = None
+        else:
+            idle_since = idle_since or time.time()
+            if time.time() - idle_since > 10:     # nobody watching: exit, the tray restarts us on demand
+                break
     eng.close()
     time.sleep(0.2)
 
@@ -125,9 +151,11 @@ def run_ui():
     stop_vcam_feeder()                 # the window takes the camera over while it's open
 
     import engine
+    import updater
     cfg = config.load()
     hw = engine.Hardware()
     eng = engine.Engine(cfg)
+    upd = updater.Updater()
     if cfg["vcam"]["enabled"]:
         eng.set_vcam(True)
 
@@ -196,10 +224,13 @@ def run_ui():
                     pass
             self._save(now=True)
             import vcam
+            if cfg["update"].get("auto_check", True):
+                threading.Thread(target=self._auto_update, daemon=True).start()
             return {
                 "app": config.APP_NAME, "version": config.VERSION, "port": eng.port,
-                "cfg": cfg, "device": info,
-                "vcam_installed": bool(vcam.installed()),
+                "cfg": cfg, "device": info, "library": self.library(),
+                "vcam_installed": bool(vcam.installed()), "camera": self.cam_state(),
+                "updated": "--after-update" in sys.argv,
                 "captures": config.CAPTURES,
                 "start_page": os.environ.get("AC310_START_PAGE") or "live",
                 "start_view": os.environ.get("AC310_START_VIEW") or "",
@@ -211,9 +242,11 @@ def run_ui():
             rec = eng.record_started
             return {
                 "camera": cap.status, "fps": round(cap.fps, 1), "size": cap.size,
-                "vcam": eng.vcam is not None, "vcam_error": eng.vcam_error, "vcam_fps": round(eng.vcam_fps, 1),
+                "vcam": eng.vcam is not None or eng.consumer() is not None, "vcam_error": eng.vcam_error, "vcam_fps": round(eng.vcam_fps, 1),
                 "recording": rec is not None, "rec_seconds": int(time.time() - rec) if rec else 0,
                 "active": cfg["active"], "calib": eng.calib.state() if eng.calib else None,
+                "stats": eng.stats(), "paused": bool(cfg.get("paused")),
+                "update": upd.status, "update_progress": upd.progress,
             }
 
         def device(self, refresh=False):
@@ -244,13 +277,15 @@ def run_ui():
         # -------------------------------------------------- lens / framing / tone
         def set_section(self, section, values):
             p = self._profile()
-            p[section].update(values)
+            _deep_update(p[section], values)
             eng.set_profile(p)
             self._save()
             return p[section]
 
         def reset_section(self, section):
-            defaults = {"lens": config.LENS_DEFAULT, "framing": config.FRAMING_DEFAULT, "tone": config.TONE_DEFAULT}
+            defaults = {"lens": config.LENS_DEFAULT, "framing": config.FRAMING_DEFAULT, "tone": config.TONE_DEFAULT,
+                        "effect": config.EFFECT_DEFAULT, "background": config.BACKGROUND_DEFAULT,
+                        "face": config.FACE_DEFAULT, "overlay": config.OVERLAY_DEFAULT}
             p = self._profile()
             keep_cal = p["lens"].get("calibrated") if section == "lens" else None
             p[section] = json.loads(json.dumps(defaults[section]))
@@ -336,9 +371,9 @@ def run_ui():
                     p = json.load(f)
                 p.pop("ac310_studio_profile", None)
                 base = config.default_profile(p.get("name", "Imported"))
-                for k in ("hardware", "lens", "framing", "tone"):
+                for k in ("hardware", "lens", "framing", "tone", "effect", "background", "face", "overlay"):
                     if isinstance(p.get(k), dict):
-                        base[k].update(p[k])
+                        _deep_update(base[k], p[k])
                 base["name"] = self._unique(base["name"])
                 cfg["profiles"].append(base)
                 return self.select_profile(base["name"])
@@ -406,6 +441,271 @@ def run_ui():
             self._save(now=True)
             return {"cfg": cfg, "device": self._caps(True)}
 
+
+        # -------------------------------------------------- looks, effects, masks, backgrounds
+        def library(self):
+            import fx
+            masks = [{"id": m["id"], "name": m["name"], "custom": False,
+                      "thumb": "/asset/masks/" + m["parts"][0]["file"], "parts": len(m["parts"])} for m in fx.load_mask_library()]
+            for m in cfg.get("custom_masks", []):
+                masks.append({"id": m["id"], "name": m["name"], "custom": True, "parts": len(m["parts"]),
+                              "thumb": "/user/masks/" + os.path.basename(m["parts"][0]["path"]), "def": m})
+            bgs = []
+            try:
+                with open(os.path.join(config.BASE, "assets", "backgrounds", "backgrounds.json"), encoding="utf-8") as f:
+                    bgs = [{"id": b["id"], "name": b["name"], "thumb": "/asset/backgrounds/" + b["file"], "kind": "image"} for b in json.load(f)]
+            except (OSError, ValueError):
+                pass
+            for path in cfg.get("custom_backgrounds", []):
+                if not os.path.exists(path):
+                    continue
+                video = os.path.splitext(path)[1].lower() in VIDEO_EXT
+                bgs.append({"id": path, "name": os.path.splitext(os.path.basename(path))[0], "custom": True,
+                            "kind": "video" if video else "image",
+                            "thumb": ("/vthumb/" if video else "/user/backgrounds/") + os.path.basename(path)})
+            return {"looks": [{"name": n, "tone": fx.look_tone(n)} for n in fx.LOOK_NAMES],
+                    "effects": [{"id": k, "name": n} for k, n in fx.Stylize.EFFECTS],
+                    "masks": masks, "backgrounds": bgs}
+
+        def apply_look(self, name):
+            import fx
+            p = self._profile()
+            keep = {k: p["tone"].get(k, 0) for k in ("vignette",)} if name == "Natural" else {}
+            p["tone"] = fx.look_tone(name)
+            p["tone"].update({k: v for k, v in keep.items() if v > 0})
+            eng.set_profile(p)
+            self._save()
+            return p["tone"]
+
+        def thumbs(self, kind):
+            """Small previews of every look / effect, made from the live picture."""
+            import base64
+            import cv2
+            import fx
+            img = eng.capture.frame
+            if img is None:
+                return {}
+            out = {}
+            if kind == "looks":
+                base = eng.pipeline.process(img, 320, 180)
+                for n in fx.LOOK_NAMES:
+                    t = fx.Grade(fx.look_tone(n), 320, 180).apply(base)
+                    ok, jpg = cv2.imencode(".jpg", t, [cv2.IMWRITE_JPEG_QUALITY, 78])
+                    out[n] = "data:image/jpeg;base64," + base64.b64encode(jpg.tobytes()).decode()
+            elif kind == "effects":
+                base = eng.pipeline.process(img, 640, 360)
+                st = fx.Stylize()
+                for k, n in fx.Stylize.EFFECTS:
+                    try:
+                        t = cv2.resize(st.apply(base, k), (320, 180), interpolation=cv2.INTER_AREA)
+                    except Exception:
+                        continue
+                    ok, jpg = cv2.imencode(".jpg", t, [cv2.IMWRITE_JPEG_QUALITY, 78])
+                    out[k] = "data:image/jpeg;base64," + base64.b64encode(jpg.tobytes()).decode()
+            return out
+
+        def _pick(self, types):
+            r = self._window.create_file_dialog(webview.FileDialog.OPEN, file_types=types)
+            if not r:
+                return None
+            return r if isinstance(r, str) else r[0]
+
+        def import_mask(self, remove_white=False):
+            src = self._pick(("Images (*.png;*.webp;*.jpg;*.jpeg)",))
+            if not src:
+                return None
+            import cv2
+            import numpy as np
+            img = cv2.imdecode(np.fromfile(src, np.uint8), cv2.IMREAD_UNCHANGED)
+            if img is None:
+                return {"error": "That file isn't an image AC310 Studio can read."}
+            if img.ndim == 2:
+                img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGRA)
+            elif img.shape[2] == 3:
+                img = cv2.cvtColor(img, cv2.COLOR_BGR2BGRA)
+            if remove_white or not img[..., 3].min() < 255:
+                # no transparency: treat a near-white (or near-uniform corner colour) background as transparent
+                corner = np.median(np.concatenate([img[:4, :4, :3].reshape(-1, 3), img[-4:, -4:, :3].reshape(-1, 3)]), axis=0)
+                d = np.linalg.norm(img[..., :3].astype(np.float32) - corner, axis=2)
+                img[..., 3] = np.clip((d - 18) * 8, 0, 255).astype(np.uint8)
+            ys, xs = np.nonzero(img[..., 3] > 8)
+            if len(xs):
+                img = img[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+            scale = min(1.0, 900.0 / max(img.shape[:2]))
+            if scale < 1:
+                img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+            os.makedirs(os.path.join(config.DATA, "masks"), exist_ok=True)
+            mid = "custom-" + str(int(time.time() * 1000))
+            path = os.path.join(config.DATA, "masks", mid + ".png")
+            cv2.imencode(".png", img)[1].tofile(path)
+            name = os.path.splitext(os.path.basename(src))[0][:28] or "My mask"
+            m = {"id": mid, "name": name, "custom": True,
+                 "parts": [{"path": path, "anchor": "eyes", "width": 2.4, "dx": 0.0, "dy": 0.0, "rotate": 0.0}]}
+            cfg.setdefault("custom_masks", []).append(m)
+            eng.creative.set_masks(cfg["custom_masks"])
+            self.set_section("face", {"mask": mid})
+            self._save()
+            return {"library": self.library(), "id": mid}
+
+        def update_mask(self, mid, part):
+            for m in cfg.get("custom_masks", []):
+                if m["id"] == mid:
+                    for k in ("anchor", "width", "dx", "dy", "rotate"):
+                        if k in part:
+                            m["parts"][0][k] = part[k]
+                    if "name" in part:
+                        m["name"] = str(part["name"])[:28]
+                    eng.creative.set_masks(cfg["custom_masks"])
+                    self._save()
+                    return m
+            return None
+
+        def delete_mask(self, mid):
+            keep = []
+            for m in cfg.get("custom_masks", []):
+                if m["id"] == mid:
+                    for part in m["parts"]:
+                        try:
+                            os.remove(part["path"])
+                        except OSError:
+                            pass
+                else:
+                    keep.append(m)
+            cfg["custom_masks"] = keep
+            eng.creative.set_masks(keep)
+            for p in cfg["profiles"]:
+                if p.get("face", {}).get("mask") == mid:
+                    p["face"]["mask"] = None
+            eng.set_profile(self._profile())
+            self._save()
+            return self.library()
+
+        def import_background(self):
+            src = self._pick(("Images and videos (*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.mp4;*.mov;*.webm;*.avi;*.mkv)",))
+            if not src:
+                return None
+            import shutil
+            d = os.path.join(config.DATA, "backgrounds")
+            os.makedirs(d, exist_ok=True)
+            base, ext = os.path.splitext(os.path.basename(src))
+            dst = os.path.join(d, base + ext.lower())
+            i = 2
+            while os.path.exists(dst):
+                dst = os.path.join(d, f"{base} {i}{ext.lower()}")
+                i += 1
+            shutil.copyfile(src, dst)
+            cfg.setdefault("custom_backgrounds", []).append(dst)
+            video = ext.lower() in VIDEO_EXT
+            self.set_section("background", {"mode": "video", "video": dst} if video else {"mode": "image", "image": dst})
+            self._save()
+            return {"library": self.library(), "background": self._profile()["background"]}
+
+        def delete_background(self, path):
+            cfg["custom_backgrounds"] = [x for x in cfg.get("custom_backgrounds", []) if x != path]
+            try:
+                if os.path.dirname(os.path.abspath(path)) == os.path.abspath(os.path.join(config.DATA, "backgrounds")):
+                    os.remove(path)
+            except OSError:
+                pass
+            for p in cfg["profiles"]:
+                b = p.get("background", {})
+                if b.get("image") == path or b.get("video") == path:
+                    b.update(mode="off" if b.get("mode") == "video" else b.get("mode"), image="studio", video=None)
+            eng.set_profile(self._profile())
+            self._save()
+            return {"library": self.library(), "background": self._profile()["background"]}
+
+        def pick_logo(self):
+            src = self._pick(("Images (*.png;*.jpg;*.jpeg;*.webp)",))
+            if not src:
+                return None
+            import shutil
+            os.makedirs(config.DATA, exist_ok=True)
+            dst = os.path.join(config.DATA, "logo" + os.path.splitext(src)[1].lower())
+            shutil.copyfile(src, dst)
+            return self.set_section("overlay", {"logo": {"enabled": True, "path": dst}})
+
+        def set_pause(self, on, text=None):
+            cfg["paused"] = bool(on)
+            if text is not None:
+                cfg["pause_text"] = str(text)[:60]
+            self._save(now=True)
+            return {"paused": cfg["paused"], "pause_text": cfg["pause_text"]}
+
+        # -------------------------------------------------- AC310 Studio Camera (native)
+        def cam_state(self):
+            import nativecam
+            return {"supported": nativecam.supported(), "installed": nativecam.installed(),
+                    "needs_update": nativecam.needs_update(), "bundled": os.path.exists(nativecam.bundled_dll()),
+                    "consumer": list(eng.consumer()) if eng.consumer() else None}
+
+        def cam_install(self):
+            import nativecam
+            code = nativecam.run_elevated("--install-camera")
+            if code is None:
+                return {"ok": False, "error": "Windows didn't get permission to install the camera."}
+            ok = code == 0 and nativecam.installed()
+            if ok and cfg["vcam"]["enabled"]:
+                eng.set_vcam(True)
+            return {"ok": ok, "state": self.cam_state(),
+                    "error": None if ok else "The camera couldn't be installed. " + " ".join(nativecam.last_log(3))}
+
+        def cam_uninstall(self):
+            import nativecam
+            n, eng.native = eng.native, None
+            if n is not None:
+                n.close()
+            code = nativecam.run_elevated("--uninstall-camera")
+            return {"ok": code == 0, "state": self.cam_state()}
+
+        def set_vcam_targets(self, native=None, obs=None):
+            if native is not None:
+                cfg["vcam"]["native"] = bool(native)
+            if obs is not None:
+                cfg["vcam"]["obs"] = bool(obs)
+            if cfg["vcam"]["enabled"]:
+                eng.set_vcam(True)
+            self._save(now=True)
+            return cfg["vcam"]
+
+        # -------------------------------------------------- updates
+        def _auto_update(self):
+            time.sleep(8)
+            upd.check()
+            if upd.available() and cfg["update"].get("auto_install") and updater.frozen():
+                self._window.evaluate_js("window.autoUpdate && window.autoUpdate()")
+
+        def update_state(self):
+            s = upd.state()
+            s.update(auto_check=cfg["update"].get("auto_check", True), auto_install=cfg["update"].get("auto_install", False))
+            return s
+
+        def update_check(self):
+            upd.check()
+            return self.update_state()
+
+        def update_install(self):
+            def go():
+                if upd.install():
+                    self._quitting = True
+                    config.save(cfg)
+                    service.send_to_tray("quit")
+                    stop_vcam_feeder(wait=False)
+                    time.sleep(0.4)
+                    self._window.destroy()
+            threading.Thread(target=go, daemon=True).start()
+            return self.update_state()
+
+        def set_update_opt(self, key, value):
+            if key in ("auto_check", "auto_install"):
+                cfg["update"][key] = bool(value)
+                self._save()
+            return self.update_state()
+
+        def open_url(self, url):
+            if isinstance(url, str) and url.startswith("https://github.com/"):
+                os.startfile(url)
+
         # -------------------------------------------------- calibration
         def calib_start(self):
             eng.calib = engine.Calibration()
@@ -468,12 +768,14 @@ def run_ui():
                   storage_path=os.path.join(config.DATA, "webview"))
 
     # window closed: free the camera, hand the corrected camera to the headless feeder
-    vcam_on = eng.vcam is not None
+    obs_on = eng.vcam is not None
+    import nativecam
+    native_wanted = cfg["vcam"]["enabled"] and cfg["vcam"].get("native", True) and nativecam.consumer_active()
     eng.close()
     if api._save_timer:
         api._save_timer.cancel()
     config.save(cfg)
-    if vcam_on and cfg["vcam"]["keep_running"] and not api._quitting:
+    if ((obs_on and cfg["vcam"]["keep_running"]) or native_wanted) and not api._quitting:
         service.spawn("--vcam")
     service.send_to_tray("ui-closed")
     os._exit(0)
@@ -483,6 +785,15 @@ def run_ui():
 
 def main():
     args = sys.argv[1:]
+    if "--install-camera" in args or "--uninstall-camera" in args:
+        import nativecam
+        try:
+            code = nativecam.elevated_install() if "--install-camera" in args else nativecam.elevated_uninstall()
+        except Exception:
+            code = 4
+        sys.exit(code)
+    if "--after-update" in args:
+        args.remove("--after-update")
     if "--apply" in args:
         apply_profile()
         return

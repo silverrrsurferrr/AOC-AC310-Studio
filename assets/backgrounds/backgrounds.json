@@ -1,0 +1,62 @@
+[
+ {
+  "id": "studio",
+  "name": "Studio",
+  "file": "studio.jpg"
+ },
+ {
+  "id": "mint",
+  "name": "Mint glow",
+  "file": "mint.jpg"
+ },
+ {
+  "id": "aurora",
+  "name": "Aurora",
+  "file": "aurora.jpg"
+ },
+ {
+  "id": "sunset",
+  "name": "Sunset",
+  "file": "sunset.jpg"
+ },
+ {
+  "id": "bokeh",
+  "name": "Bokeh lights",
+  "file": "bokeh.jpg"
+ },
+ {
+  "id": "synthwave",
+  "name": "Synthwave",
+  "file": "synthwave.jpg"
+ },
+ {
+  "id": "city",
+  "name": "Night city",
+  "file": "city.jpg"
+ },
+ {
+  "id": "nebula",
+  "name": "Nebula",
+  "file": "nebula.jpg"
+ },
+ {
+  "id": "ocean",
+  "name": "Ocean",
+  "file": "ocean.jpg"
+ },
+ {
+  "id": "forest",
+  "name": "Misty forest",
+  "file": "forest.jpg"
+ },
+ {
+  "id": "loft",
+  "name": "Brick loft",
+  "file": "loft.jpg"
+ },
+ {
+  "id": "paper",
+  "name": "Paper",
+  "file": "paper.jpg"
+ }
+]

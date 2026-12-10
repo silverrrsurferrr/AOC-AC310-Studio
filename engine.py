@@ -128,10 +128,13 @@ class Capture(threading.Thread):
                 self.restart.wait(2.0)
                 self.restart.clear()
                 continue
-            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+            # each set rebuilds the DirectShow graph (~1 s): size then MJPG is the fastest order,
+            # and the camera already defaults to 30 fps
             cap.set(cv2.CAP_PROP_FRAME_WIDTH, cap_cfg["width"])
             cap.set(cv2.CAP_PROP_FRAME_HEIGHT, cap_cfg["height"])
-            cap.set(cv2.CAP_PROP_FPS, cap_cfg["fps"])
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+            if cap_cfg["fps"] != 30:
+                cap.set(cv2.CAP_PROP_FPS, cap_cfg["fps"])
             cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
             self.size = (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
             self.restart.clear()
@@ -180,7 +183,7 @@ class Capture(threading.Thread):
 # ---------------------------------------------------------------- processing
 
 class Pipeline:
-    """Cached remap tables + tone per output size."""
+    """Geometry only (lens + framing in one remap), with tables cached per size."""
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -190,32 +193,40 @@ class Pipeline:
 
     def set_profile(self, profile):
         with self.lock:
-            self.profile = {k: dict(profile[k]) for k in ("lens", "framing", "tone")}
-            self.cache.clear()
-            self.version += 1
+            new = {k: dict(profile[k]) for k in ("lens", "framing")}
+            if new != self.profile:
+                self.profile = new
+                self.cache.clear()
+                self.version += 1
 
     def process(self, img, out_w, out_h, raw=False):
         h, w = img.shape[:2]
-        key = (w, h, out_w, out_h, raw)
+        if raw:
+            return cv2.resize(img, (out_w, out_h), interpolation=cv2.INTER_AREA) if (w, h) != (out_w, out_h) else img
+        key = (w, h, out_w, out_h)
         with self.lock:
             entry = self.cache.get(key)
             prof = self.profile
         if entry is None:
-            if raw:
-                entry = (None, None, None)
-            else:
-                m1, m2 = lens.build_maps(prof["lens"], prof["framing"], w, h, out_w, out_h)
-                entry = (m1, m2, lens.Tone(prof["tone"], out_w, out_h))
+            entry = lens.build_maps(prof["lens"], prof["framing"], w, h, out_w, out_h)
             with self.lock:
+                if len(self.cache) > 6:
+                    self.cache.clear()
                 self.cache[key] = entry
-        m1, m2, tone = entry
-        if raw:
-            return cv2.resize(img, (out_w, out_h), interpolation=cv2.INTER_AREA) if (w, h) != (out_w, out_h) else img
-        out = cv2.remap(img, m1, m2, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
-        return tone.apply(out)
+        m1, m2 = entry
+        return cv2.remap(img, m1, m2, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
 
 
-# ---------------------------------------------------------------- preview stream (MJPEG over localhost)
+# ---------------------------------------------------------------- local web server: preview streams + assets
+
+ASSET_DIRS = {
+    "asset/masks": lambda: os.path.join(config.BASE, "assets", "masks"),
+    "asset/backgrounds": lambda: os.path.join(config.BASE, "assets", "backgrounds"),
+    "user/masks": lambda: os.path.join(config.DATA, "masks"),
+    "user/backgrounds": lambda: os.path.join(config.DATA, "backgrounds"),
+}
+MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".bmp": "image/bmp"}
+
 
 class _Handler(BaseHTTPRequestHandler):
     engine = None
@@ -223,9 +234,54 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def _file(self, path):
+        import urllib.parse
+        d, _, name = path.strip("/").rpartition("/")
+        root = ASSET_DIRS.get(d)
+        name = os.path.basename(urllib.parse.unquote(name))
+        ext = os.path.splitext(name)[1].lower()
+        fp = os.path.join(root(), name) if root else None
+        if not fp or ext not in MIME or not os.path.isfile(fp):
+            self.send_error(404)
+            return
+        with open(fp, "rb") as f:
+            data = f.read()
+        self.send_response(200)
+        self.send_header("Content-Type", MIME[ext])
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "max-age=3600")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _thumb(self, path):
+        """Videos used as backgrounds: first frame as a JPEG."""
+        import urllib.parse
+        name = os.path.basename(urllib.parse.unquote(path.split("/", 2)[2]))
+        fp = os.path.join(config.DATA, "backgrounds", name)
+        img = None
+        if os.path.isfile(fp):
+            cap = cv2.VideoCapture(fp)
+            ok, img = cap.read()
+            cap.release()
+        if img is None:
+            self.send_error(404)
+            return
+        img = cv2.resize(img, (320, int(320 * img.shape[0] / img.shape[1])))
+        ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        data = jpg.tobytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "image/jpeg")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_GET(self):
         eng = self.engine
         path = self.path.split("?")[0]
+        if path.startswith(("/asset/", "/user/")):
+            return self._file(path)
+        if path.startswith("/vthumb/"):
+            return self._thumb(path)
         if path not in ("/live", "/raw"):
             self.send_error(404)
             return
@@ -235,16 +291,26 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
-        eng.viewers += 1
+        if not raw:
+            eng.viewers += 1
+            eng.wake.set()
         last = -1
         try:
             while not eng.closed:
-                seq, img = eng.capture.wait(last, 0.5)
-                if img is None or seq == last:
-                    continue
+                if raw:
+                    seq, img = eng.capture.wait(last, 0.5)
+                    if img is None or seq == last:
+                        continue
+                    pw, ph = eng.preview_size(img)
+                    out = eng.pipeline.process(img, pw, ph, raw=True)
+                else:
+                    seq, out = eng.wait_out(last, 0.5)
+                    if out is None or seq == last:
+                        continue
+                    pw, ph = eng.preview_size(out)
+                    if out.shape[1] != pw:
+                        out = cv2.resize(out, (pw, ph), interpolation=cv2.INTER_AREA)
                 last = seq
-                pw, ph = eng.preview_size(img)
-                out = eng.pipeline.process(img, pw, ph, raw=raw)
                 ok, jpg = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, 84])
                 if not ok:
                     continue
@@ -255,31 +321,50 @@ class _Handler(BaseHTTPRequestHandler):
         except (ConnectionError, OSError):
             pass
         finally:
-            eng.viewers -= 1
+            if not raw:
+                eng.viewers -= 1
 
 
 # ---------------------------------------------------------------- engine
 
 class Engine:
+    """One capture thread → one render loop → preview, corrected cameras, recording, snapshots."""
+
     def __init__(self, cfg, preview=True):
+        import fx
         self.cfg = cfg
         self.closed = False
         self.viewers = 0
         self.pipeline = Pipeline()
-        self.pipeline.set_profile(config.active_profile(cfg))
+        self.creative = fx.Creative()
+        self.profile = None
+        self.set_profile(config.active_profile(cfg))
         self.capture = Capture(self)
         self._dev_cache = (0, None)
-        self.vcam = None
+        self.vcam = None            # OBS Virtual Camera writer
+        self.native = None          # AC310 Studio Camera writer (native Windows camera)
         self.vcam_error = None
         self.vcam_fps = 0.0
+        self.render_ms = 0.0
         self.recorder = None
         self.record_started = None
         self.calib = None
         self.port = None
+        self.out = None
+        self.out_seq = 0
+        self.out_cond = threading.Condition()
+        self.wake = threading.Event()
+        self.snap_req = None
+        self.native_on = False
+        try:        # load the COM bindings here: importing them inside the capture thread, while the
+            import comtypes  # noqa: F401   AI threads import too, takes seconds instead of ~0.2 s
+            import uvc  # noqa: F401
+        except Exception:
+            pass
         if preview:
             self._start_server()
         self.capture.start()
-        threading.Thread(target=self._outputs, daemon=True, name="outputs").start()
+        threading.Thread(target=self._render, daemon=True, name="render").start()
 
     # -- device
     def dshow_index(self):
@@ -303,7 +388,7 @@ class Engine:
                         idx = i
                         break
             if idx is None:
-                idx = next((i for i, d in enumerate(devs) if d[1]), None)
+                idx = next((i for i, d in enumerate(devs) if d[1] and not uvc.is_virtual(d[0], d[1])), None)
         except Exception:
             idx = None
         self._dev_cache = (time.time(), idx)
@@ -327,65 +412,160 @@ class Engine:
         return pw & ~1, int(round(pw * h / w)) & ~1
 
     def set_profile(self, profile):
+        import copy
         self.pipeline.set_profile(profile)
+        self.profile = copy.deepcopy(profile)
+        self.creative.ensure(self.profile)
+        self.creative.set_masks(self.cfg.get("custom_masks"))
 
-    # -- virtual camera / recording / calibration loop
+    # -- outputs
     def set_vcam(self, on):
+        """Corrected camera on/off: the native AC310 Studio Camera and/or OBS Virtual Camera."""
         vc = self.cfg["vcam"]
-        if on and self.vcam is None:
-            if not vcam_mod.installed():
-                self.vcam_error = "OBS Virtual Camera driver is not installed"
-                return False
+        self.native_on = bool(on and vc.get("native", True))
+        if self.native_on and self.native is None:
+            try:
+                import nativecam
+                if nativecam.installed():
+                    self.native = nativecam.Writer()
+            except Exception as e:
+                self.vcam_error = f"AC310 Studio Camera: {e}"
+        elif not self.native_on and self.native is not None:
+            n, self.native = self.native, None
+            n.close()
+        # OBS Virtual Camera only when asked for, or as the fallback while AC310 Studio Camera isn't installed
+        want_obs = bool(on and vcam_mod.installed() and (vc.get("obs", False) or self.native is None))
+        if want_obs and self.vcam is None:
             try:
                 self.vcam = vcam_mod.VirtualCamera(vc["width"], vc["height"], vc["fps"])
                 self.vcam_error = None
             except Exception as e:
                 self.vcam_error = str(e)
                 self.vcam = None
-                return False
-        elif not on and self.vcam is not None:
+        elif not want_obs and self.vcam is not None:
             v, self.vcam = self.vcam, None
             time.sleep(0.05)
             v.close()
+        self.wake.set()
+        if on and self.vcam is None and self.native is None:
+            if not self.vcam_error:
+                self.vcam_error = "No virtual camera is available. Install the AC310 Studio Camera on the Corrected camera page."
+            return False
         return True
 
-    def _outputs(self):
+    def consumer(self):
+        """(w, h) an app is pulling from the native camera, or None."""
+        n = self.native
+        return n.consumer() if n is not None else None
+
+    def _render_size(self, img):
+        sizes = []
+        if self.viewers > 0 or self.snap_req is not None:
+            sizes.append(self.preview_size(img))
+        if self.vcam is not None:
+            sizes.append((self.vcam.w, self.vcam.h))
+        c = self.consumer()
+        if c:
+            sizes.append(c)
+        if self.recorder is not None:
+            sizes.append(self.rec_size)
+        if self.calib is not None:
+            sizes.append(self.preview_size(img))
+        if not sizes:
+            return None
+        return max(sizes, key=lambda s: s[0] * s[1])
+
+    def wait_out(self, last_seq, timeout=1.0):
+        with self.out_cond:
+            if self.out_seq == last_seq:
+                self.out_cond.wait(timeout)
+            return self.out_seq, self.out
+
+    def _frame(self, img, ow, oh, fresh=True):
+        p = self.profile
+        if p.get("face", {}).get("track"):
+            sh, sw = img.shape[:2]
+            cw = min(sw, ow * 2) & ~1
+            ch = int(round(cw * oh / ow)) & ~1
+            canvas = self.pipeline.process(img, cw, ch)
+            frame, rect = self.creative.crop(canvas, p, ow, oh)
+        else:
+            frame, rect = self.pipeline.process(img, ow, oh), None
+        return self.creative.run(frame, p, rect, self.cfg.get("paused", False), self.cfg.get("pause_text", ""), fresh=fresh)
+
+    def _render(self):
         last, n, t = -1, 0, time.perf_counter()
         while not self.closed:
-            if self.vcam is None and self.recorder is None and self.calib is None:
-                time.sleep(0.1)
-                last = self.capture.seq
-                continue
             seq, img = self.capture.wait(last, 0.5)
             if img is None or seq == last:
+                if self.native is not None and self.native_on:
+                    self.native.idle()
                 continue
             last = seq
-            try:
-                if self.calib is not None:
+            if self.calib is not None:
+                try:
                     self.calib.feed(img)
+                except Exception:
+                    pass
+            size = self._render_size(img)
+            if size is None:
+                self.wake.wait(0.25)
+                self.wake.clear()
+                continue
+            try:
+                t0 = time.perf_counter()
+                if self.snap_req is not None:
+                    req, self.snap_req = self.snap_req, None
+                    try:
+                        req["img"] = self._frame(img, img.shape[1] & ~1, img.shape[0] & ~1, fresh=False)
+                    finally:
+                        req["done"].set()
+                out = self._frame(img, *size)
+                self.render_ms = self.render_ms * 0.9 + (time.perf_counter() - t0) * 100
+                with self.out_cond:
+                    self.out = out
+                    self.out_seq += 1
+                    self.out_cond.notify_all()
                 v = self.vcam
-                if v is not None or self.recorder is not None:
-                    w, h = (v.w, v.h) if v is not None else (img.shape[1], img.shape[0])
-                    out = self.pipeline.process(img, w, h)
-                    if v is not None:
-                        v.send(out)
-                    rec = self.recorder
-                    if rec is not None:
-                        rec.write(out if out.shape[:2] == self.rec_size[::-1]
-                                  else cv2.resize(out, self.rec_size))
-                n += 1
+                if v is not None:
+                    v.send(out if (out.shape[1], out.shape[0]) == (v.w, v.h) else cv2.resize(out, (v.w, v.h), interpolation=cv2.INTER_AREA))
+                nc = self.native
+                if nc is not None and self.native_on:
+                    c = nc.consumer()
+                    if c:
+                        nc.send(out if (out.shape[1], out.shape[0]) == c else cv2.resize(out, c, interpolation=cv2.INTER_AREA))
+                rec = self.recorder
+                if rec is not None:
+                    rec.write(out if (out.shape[1], out.shape[0]) == self.rec_size else cv2.resize(out, self.rec_size))
+                if v is not None or (nc is not None and nc.consumer()):
+                    n += 1
                 now = time.perf_counter()
                 if now - t >= 1:
                     self.vcam_fps, n, t = n / (now - t), 0, now
             except Exception as e:     # never let one bad frame kill the outputs
                 self.vcam_error = str(e)
+                import traceback
+                traceback.print_exc()
+
+    def stats(self):
+        s = self.creative.stats()
+        s["render_ms"] = round(self.render_ms, 1)
+        c = self.consumer()
+        s["consumer"] = list(c) if c else None
+        return s
 
     # -- stills & video
     def snapshot(self):
         img = self.capture.frame
         if img is None:
             return None
-        out = self.pipeline.process(img, img.shape[1], img.shape[0])
+        req = {"done": threading.Event(), "img": None}
+        self.snap_req = req
+        self.wake.set()
+        if not req["done"].wait(3.0) or req["img"] is None:
+            self.snap_req = None
+            return None
+        out = req["img"]
         os.makedirs(config.CAPTURES, exist_ok=True)
         path = os.path.join(config.CAPTURES, datetime.datetime.now().strftime("AC310 %Y-%m-%d %H.%M.%S.jpg"))
         ok, buf = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, 95])
@@ -407,10 +587,14 @@ class Engine:
             return {"recording": False, "error": "No video yet"}
         os.makedirs(config.CAPTURES, exist_ok=True)
         self.record_path = os.path.join(config.CAPTURES, datetime.datetime.now().strftime("AC310 %Y-%m-%d %H.%M.%S.mp4"))
-        self.rec_size = (img.shape[1], img.shape[0])
+        q = self.cfg.get("record_quality", "1080p")
+        rw = {"720p": 1280, "1080p": 1920, "1440p": 2560}.get(q, 1920)
+        rw = min(rw, img.shape[1]) & ~1
+        self.rec_size = (rw, int(round(rw * img.shape[0] / img.shape[1])) & ~1)
         fps = max(10.0, self.capture.fps or 30.0)
         self.recorder = cv2.VideoWriter(self.record_path, cv2.VideoWriter_fourcc(*"mp4v"), fps, self.rec_size)
         self.record_started = time.time()
+        self.wake.set()
         return {"recording": True, "path": self.record_path}
 
     def close(self):
@@ -420,6 +604,7 @@ class Engine:
         if self.recorder is not None:
             self.toggle_record()
         self.set_vcam(False)
+        self.creative.close()
         if self.port:
             self.server.shutdown()
 

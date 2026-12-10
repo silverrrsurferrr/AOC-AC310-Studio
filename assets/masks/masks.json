@@ -1,0 +1,381 @@
+[
+ {
+  "id": "shades",
+  "name": "Shades",
+  "parts": [
+   {
+    "file": "shades.png",
+    "anchor": "eyes",
+    "width": 2.35,
+    "dx": 0,
+    "dy": 0.05
+   }
+  ]
+ },
+ {
+  "id": "aviators",
+  "name": "Aviators",
+  "parts": [
+   {
+    "file": "aviators.png",
+    "anchor": "eyes",
+    "width": 2.45,
+    "dx": 0,
+    "dy": 0.12
+   }
+  ]
+ },
+ {
+  "id": "pixel-shades",
+  "name": "8-bit shades",
+  "parts": [
+   {
+    "file": "pixel-shades.png",
+    "anchor": "eyes",
+    "width": 2.5,
+    "dx": 0,
+    "dy": 0.1
+   }
+  ]
+ },
+ {
+  "id": "heart-glasses",
+  "name": "Heart glasses",
+  "parts": [
+   {
+    "file": "heart-glasses.png",
+    "anchor": "eyes",
+    "width": 2.5,
+    "dx": 0,
+    "dy": 0.05
+   }
+  ]
+ },
+ {
+  "id": "star-glasses",
+  "name": "Star glasses",
+  "parts": [
+   {
+    "file": "star-glasses.png",
+    "anchor": "eyes",
+    "width": 2.6,
+    "dx": 0,
+    "dy": 0.05
+   }
+  ]
+ },
+ {
+  "id": "nerd-glasses",
+  "name": "Nerd glasses",
+  "parts": [
+   {
+    "file": "nerd-glasses.png",
+    "anchor": "eyes",
+    "width": 2.35,
+    "dx": 0,
+    "dy": 0.08
+   }
+  ]
+ },
+ {
+  "id": "robot-visor",
+  "name": "Robot visor",
+  "parts": [
+   {
+    "file": "robot-visor.png",
+    "anchor": "eyes",
+    "width": 2.75,
+    "dx": 0,
+    "dy": 0.05
+   }
+  ]
+ },
+ {
+  "id": "pirate",
+  "name": "Pirate",
+  "parts": [
+   {
+    "file": "pirate-patch.png",
+    "anchor": "eyes",
+    "width": 2.9,
+    "dx": 0,
+    "dy": 0.0
+   }
+  ]
+ },
+ {
+  "id": "gentleman",
+  "name": "Gentleman",
+  "parts": [
+   {
+    "file": "top-hat.png",
+    "anchor": "top",
+    "width": 2.4,
+    "dx": 0,
+    "dy": -0.95
+   },
+   {
+    "file": "monocle.png",
+    "anchor": "eyes",
+    "width": 0.85,
+    "dx": -0.5,
+    "dy": 0.42
+   },
+   {
+    "file": "mustache.png",
+    "anchor": "mouth",
+    "width": 1.55,
+    "dx": 0,
+    "dy": -0.33
+   }
+  ]
+ },
+ {
+  "id": "party",
+  "name": "Party",
+  "parts": [
+   {
+    "file": "party-hat.png",
+    "anchor": "top",
+    "width": 1.5,
+    "dx": 0.25,
+    "dy": -1.15
+   }
+  ]
+ },
+ {
+  "id": "crown",
+  "name": "Royal",
+  "parts": [
+   {
+    "file": "crown.png",
+    "anchor": "top",
+    "width": 2.1,
+    "dx": 0,
+    "dy": -0.65
+   }
+  ]
+ },
+ {
+  "id": "cowboy",
+  "name": "Cowboy",
+  "parts": [
+   {
+    "file": "cowboy-hat.png",
+    "anchor": "top",
+    "width": 3.6,
+    "dx": 0,
+    "dy": -0.5
+   }
+  ]
+ },
+ {
+  "id": "halo",
+  "name": "Angel",
+  "parts": [
+   {
+    "file": "halo.png",
+    "anchor": "top",
+    "width": 2.3,
+    "dx": 0,
+    "dy": -1.05
+   }
+  ]
+ },
+ {
+  "id": "devil",
+  "name": "Devil",
+  "parts": [
+   {
+    "file": "devil-horns.png",
+    "anchor": "top",
+    "width": 2.9,
+    "dx": 0,
+    "dy": -0.6
+   }
+  ]
+ },
+ {
+  "id": "cat",
+  "name": "Cat",
+  "parts": [
+   {
+    "file": "cat-ears.png",
+    "anchor": "top",
+    "width": 3.1,
+    "dx": 0,
+    "dy": -0.55
+   },
+   {
+    "file": "cat-nose.png",
+    "anchor": "nose",
+    "width": 2.6,
+    "dx": 0,
+    "dy": 0.25
+   }
+  ]
+ },
+ {
+  "id": "bunny",
+  "name": "Bunny",
+  "parts": [
+   {
+    "file": "bunny-ears.png",
+    "anchor": "top",
+    "width": 2.2,
+    "dx": 0,
+    "dy": -1.25
+   },
+   {
+    "file": "clown-nose.png",
+    "anchor": "nose",
+    "width": 0.32,
+    "dx": 0,
+    "dy": 0.05
+   }
+  ]
+ },
+ {
+  "id": "mustache",
+  "name": "Mustache",
+  "parts": [
+   {
+    "file": "mustache.png",
+    "anchor": "mouth",
+    "width": 1.55,
+    "dx": 0,
+    "dy": -0.33
+   }
+  ]
+ },
+ {
+  "id": "beard",
+  "name": "Beard",
+  "parts": [
+   {
+    "file": "beard.png",
+    "anchor": "mouth",
+    "width": 2.5,
+    "dx": 0,
+    "dy": 0.55
+   }
+  ]
+ },
+ {
+  "id": "clown",
+  "name": "Clown nose",
+  "parts": [
+   {
+    "file": "clown-nose.png",
+    "anchor": "nose",
+    "width": 0.6,
+    "dx": 0,
+    "dy": 0.05
+   }
+  ]
+ },
+ {
+  "id": "blush",
+  "name": "Blush",
+  "parts": [
+   {
+    "file": "blush.png",
+    "anchor": "nose",
+    "width": 2.8,
+    "dx": 0,
+    "dy": 0.05
+   }
+  ]
+ },
+ {
+  "id": "flowers",
+  "name": "Flower crown",
+  "parts": [
+   {
+    "file": "flower-crown.png",
+    "anchor": "top",
+    "width": 2.9,
+    "dx": 0,
+    "dy": -0.45
+   }
+  ]
+ },
+ {
+  "id": "full-porcelain",
+  "name": "Porcelain",
+  "parts": [
+   {
+    "file": "full-porcelain.png",
+    "anchor": "face",
+    "width": 4.0,
+    "dx": 0,
+    "dy": 0
+   }
+  ]
+ },
+ {
+  "id": "full-frog",
+  "name": "Frog",
+  "parts": [
+   {
+    "file": "full-frog.png",
+    "anchor": "face",
+    "width": 4.0,
+    "dx": 0,
+    "dy": 0
+   }
+  ]
+ },
+ {
+  "id": "full-robot",
+  "name": "Robot",
+  "parts": [
+   {
+    "file": "full-robot.png",
+    "anchor": "face",
+    "width": 4.0,
+    "dx": 0,
+    "dy": 0
+   }
+  ]
+ },
+ {
+  "id": "full-skull",
+  "name": "Sugar skull",
+  "parts": [
+   {
+    "file": "full-skull.png",
+    "anchor": "face",
+    "width": 4.0,
+    "dx": 0,
+    "dy": 0
+   }
+  ]
+ },
+ {
+  "id": "full-fox",
+  "name": "Fox",
+  "parts": [
+   {
+    "file": "full-fox.png",
+    "anchor": "face",
+    "width": 4.0,
+    "dx": 0,
+    "dy": 0
+   }
+  ]
+ },
+ {
+  "id": "full-alien",
+  "name": "Alien",
+  "parts": [
+   {
+    "file": "full-alien.png",
+    "anchor": "face",
+    "width": 4.0,
+    "dx": 0,
+    "dy": 0
+   }
+  ]
+ }
+]

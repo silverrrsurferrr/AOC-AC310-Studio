@@ -1,0 +1,9 @@
+LIBRARY ac310cam
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow PRIVATE
+    DllRegisterServer PRIVATE
+    DllUnregisterServer PRIVATE
+    AC310_Install
+    AC310_Uninstall
+    AC310_Version

@@ -9,7 +9,6 @@ from ctypes import HRESULT, POINTER, byref, c_long, c_ulong, c_void_p
 from ctypes import wintypes as W
 
 import comtypes
-import comtypes.client
 from comtypes import COMMETHOD, GUID, IUnknown
 from comtypes.automation import VARIANT
 
@@ -130,7 +129,7 @@ def _bag_str(bag, name):
 def list_devices():
     """[(friendly name, device path, moniker)] for every video input device."""
     out = []
-    dev_enum = comtypes.client.CreateObject(CLSID_SystemDeviceEnum, interface=ICreateDevEnum)
+    dev_enum = comtypes.CoCreateInstance(CLSID_SystemDeviceEnum, interface=ICreateDevEnum)
     try:
         en = dev_enum.CreateClassEnumerator(byref(CLSID_VideoInputDeviceCategory), 0)
     except comtypes.COMError:
@@ -151,7 +150,16 @@ def list_devices():
     return out
 
 
+def is_virtual(name, path=""):
+    """Software cameras (ours, OBS's, …): never treat them as the physical AC310."""
+    n, p = (name or "").lower(), (path or "").lower()
+    return ("studio camera" in n or "virtual" in n or "obs" in n.split() or "vcamdevapi" in p
+            or p.startswith("\\\\?\\swd#") or "{a3fce0f5-3493-419f-958a-aba1250ec20b}" in p)
+
+
 def is_ac310(name, path=""):
+    if is_virtual(name, path):
+        return False
     n = (name or "").lower()
     return "ac310" in n.replace(" ", "") or "vid_5843&pid_e819" in (path or "").lower()
 
@@ -278,7 +286,8 @@ def open_camera(prefer_path=None):
             pick = d
             break
     if not pick:
-        pick = next((d for d in devs if is_ac310(d[0], d[1])), None) or (devs[0] if devs else None)
+        real = [d for d in devs if not is_virtual(d[0], d[1])]
+        pick = next((d for d in real if is_ac310(d[0], d[1])), None) or (real[0] if real else None)
     return Camera(*pick) if pick else None
 
 

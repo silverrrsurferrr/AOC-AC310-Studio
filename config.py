@@ -9,7 +9,9 @@ import sys
 
 APP_NAME = "AC310 Studio"
 APP_ID = "AC310Studio"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
+REPO = "silverrrsurferrr/AOC-AC310-Studio"
+RELEASE_ASSET = "AC310-Studio-Windows.zip"
 
 BASE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), APP_NAME)
@@ -43,7 +45,57 @@ TONE_DEFAULT = {          # software look, applied to the preview + corrected ca
     "warmth": 0,         # -100..100
     "tint": 0,           # -100..100
     "vibrance": 0,       # -100..100
-    "vignette": 0,       # 0..100 (lens shading compensation)
+    "vignette": 0,       # -100..100 (+ brightens corners: lens shading; - darkens: style)
+    "contrast": 0,       # -100..100
+    "highlights": 0,     # -100..100
+    "saturation": 0,     # -100..100
+    "fade": 0,           # 0..100 lifted blacks
+    "split_shadow": 200, # hue of shadows (degrees)
+    "split_high": 40,    # hue of highlights
+    "split_amount": 0,   # 0..100
+    "grain": 0,          # 0..100
+    "sharpen": 0,        # 0..100
+    "sepia": 0,
+    "infrared": 0,
+    "look": "Natural",   # the preset this started from (for the UI)
+}
+
+EFFECT_DEFAULT = {"name": "none", "amount": 100}
+
+BACKGROUND_DEFAULT = {
+    "mode": "off",          # off blur image video color green blue colorpop dim pixel
+    "source": "ai",         # ai (no green screen needed) | chroma (physical green/blue screen)
+    "blur": 60,
+    "image": "studio",      # built-in id or absolute path of a custom image
+    "video": None,
+    "color": "#1f2a30",
+    "feather": 35,
+    "edge": 0,              # -6..6 shrink / grow the cut-out
+    "key_color": "#00b140",
+    "similarity": 40,
+    "smoothness": 25,
+    "spill": 60,
+}
+
+FACE_DEFAULT = {
+    "track": False,         # auto-framing
+    "track_zoom": "head",   # close | head | upper | wide
+    "track_speed": 50,
+    "track_group": True,
+    "mask": None,           # mask id
+    "mask_all": True,       # on every face
+    "beauty": 0,            # 0..100 skin smoothing
+    "light": 0,             # 0..100 face light
+    "spotlight": 0,         # 0..100
+    "anonymize": "off",     # off | blur | pixelate
+}
+
+OVERLAY_DEFAULT = {
+    "accent": "#2ee59d",
+    "lower_third": {"enabled": False, "name": "", "title": "", "style": "modern", "position": "left"},
+    "clock": {"enabled": False, "h24": True, "date": False, "position": "top-right"},
+    "logo": {"enabled": False, "path": None, "position": "top-left", "size": 14, "opacity": 85},
+    "border": {"style": "none", "caption": ""},
 }
 
 
@@ -54,6 +106,10 @@ def default_profile(name="Default"):
         "lens": copy.deepcopy(LENS_DEFAULT),
         "framing": copy.deepcopy(FRAMING_DEFAULT),
         "tone": copy.deepcopy(TONE_DEFAULT),
+        "effect": copy.deepcopy(EFFECT_DEFAULT),
+        "background": copy.deepcopy(BACKGROUND_DEFAULT),
+        "face": copy.deepcopy(FACE_DEFAULT),
+        "overlay": copy.deepcopy(OVERLAY_DEFAULT),
     }
 
 
@@ -65,13 +121,17 @@ def builtin_profiles():
     low = default_profile("Low light")
     low["hardware"] = {"brightness": {"value": 7, "auto": False}, "contrast": {"value": 9, "auto": False},
                        "gain": {"value": 64, "auto": False}, "sharpness": {"value": 2, "auto": False}}
-    low["tone"].update(gamma=35, vibrance=10)
+    low["tone"].update(gamma=35, vibrance=10, look="Low light")
     stream = default_profile("Streaming")
     stream["hardware"] = {"contrast": {"value": 12, "auto": False}, "saturation": {"value": 13, "auto": False},
                           "sharpness": {"value": 8, "auto": False}}
-    stream["tone"].update(vibrance=20, warmth=8, vignette=20)
+    stream["tone"].update(vibrance=20, warmth=8, vignette=20, look="Punchy")
     stream["framing"].update(zoom=115)
-    p += [bright, low, stream]
+    meeting = default_profile("Meeting")
+    meeting["background"].update(mode="blur", blur=55)
+    meeting["face"].update(track=True, track_zoom="upper", beauty=25, light=20)
+    meeting["tone"].update(exposure=10, gamma=12, contrast=6, vibrance=12, highlights=-10, look="Bright & clean")
+    p += [bright, low, stream, meeting]
     return p
 
 
@@ -81,7 +141,13 @@ DEFAULTS = {
     "active": "Default",
     "profiles": builtin_profiles(),
     "capture": {"width": 2560, "height": 1440, "fps": 30},
-    "vcam": {"enabled": False, "width": 1280, "height": 720, "fps": 30, "keep_running": True},
+    "vcam": {"enabled": False, "width": 1280, "height": 720, "fps": 30, "keep_running": True,
+             "native": True, "obs": False},
+    "paused": False,                 # "Be right back" card instead of the camera
+    "pause_text": "Be right back",
+    "custom_masks": [],              # [{"id","name","custom":True,"parts":[{"path","anchor","width","dx","dy","rotate"}]}]
+    "custom_backgrounds": [],        # absolute paths (images / videos) copied into %APPDATA%
+    "update": {"auto_check": True, "auto_install": False, "skipped": None},
     "background": "tray",            # "tray" (re-applies on plug-in & wake) | "none" (apply at sign-in, exit)
     "start_with_windows": True,
     "close_to_tray": True,
@@ -94,7 +160,7 @@ def _merge(dst, src):
     for k, v in src.items():
         if k not in dst:
             dst[k] = copy.deepcopy(v)
-        elif isinstance(v, dict) and isinstance(dst[k], dict) and k not in ("hardware",):
+        elif isinstance(v, dict) and isinstance(dst[k], dict) and k not in ("hardware",) and dst[k] is not None:
             _merge(dst[k], v)
     return dst
 
