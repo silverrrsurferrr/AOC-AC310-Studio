@@ -10,7 +10,7 @@ import time
 
 APP_NAME = "AC310 Studio"
 APP_ID = "AC310Studio"
-VERSION = "1.1.3"
+VERSION = "1.1.4"
 REPO = "silverrrsurferrr/AOC-AC310-Studio"
 RELEASE_ASSET = "AC310-Studio-Windows.zip"
 

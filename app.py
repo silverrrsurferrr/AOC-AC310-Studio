@@ -179,6 +179,24 @@ def run_vcam():
 
 # ---------------------------------------------------------------- the window
 
+def _fresh_pages():
+    """Make the window load this version's own pages. WebView2 keeps cached copies per address, and
+    pywebview serves every app from one fixed port without cache headers, so after an update the old
+    version's pages would keep running. Returns a free port of our own; nothing is cached any more."""
+    import socket
+    from webview import http
+    plain = http.bottle.static_file
+
+    def static_file(*a, **k):
+        r = plain(*a, **k)
+        r.set_header("Cache-Control", "no-store")
+        return r
+    http.bottle.static_file = static_file
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
 def run_ui():
     import json
     import threading
@@ -848,7 +866,7 @@ def run_ui():
                                 easy_drag=False, background_color="#07080a")
     api._window = win
     win.events.shown += lambda: api._frame.attach()
-    webview.start(debug="--debug" in sys.argv, private_mode=False,
+    webview.start(debug="--debug" in sys.argv, private_mode=False, http_port=_fresh_pages(),
                   storage_path=os.path.join(config.DATA, "webview"))
 
     # window closed: free the camera, hand the corrected camera to the headless feeder
