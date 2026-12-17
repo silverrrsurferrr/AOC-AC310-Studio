@@ -922,6 +922,7 @@ async function boot() {
   $("#wmax").onclick = () => API.win_max();
   $("#wclose").onclick = () => API.win_close();
   $$("#nav a").forEach(a => a.onclick = () => go(a.dataset.p));
+  $$("#nav a").forEach(a => { a.title = (a.querySelector("svg")?.nextSibling?.textContent || a.textContent).trim(); });   // names for the icon-only menu in narrow windows
   $("#profsel").onclick = () => { buildProfileMenu(); $("#profmenu").classList.toggle("open"); };
   document.addEventListener("click", (e) => { if (!$("#profsel").contains(e.target)) $("#profmenu").classList.remove("open"); });
   $("#primary").onclick = toggleVcam;

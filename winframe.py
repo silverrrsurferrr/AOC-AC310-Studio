@@ -64,6 +64,24 @@ class NCCALCSIZE_PARAMS(ctypes.Structure):
     _fields_ = [("rgrc", W.RECT * 3), ("lppos", ctypes.c_void_p)]
 
 
+def fit(width, height, min_width=640, min_height=480):
+    """Window size arguments for create_window that always fit the screen.
+
+    The usable desktop can be smaller than the preferred size (small laptops, display
+    scaling), which would put the window's edges and buttons out of reach.
+    """
+    wk = W.RECT()
+    if user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(wk), 0):      # SPI_GETWORKAREA
+        try:
+            scale = user32.GetDpiForSystem() / 96 or 1
+        except AttributeError:                                            # before Windows 10 1607
+            scale = 1
+        aw, ah = int((wk.right - wk.left) / scale), int((wk.bottom - wk.top) / scale)
+        width, height = min(width, aw), min(height, ah)
+        min_width, min_height = min(min_width, width), min(min_height, height)
+    return {"width": width, "height": height, "min_size": (min_width, min_height)}
+
+
 class Frame:
     def __init__(self, title):
         self.hwnd = None
