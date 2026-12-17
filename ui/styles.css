@@ -157,6 +157,10 @@ canvas.overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointe
 .empty { position: absolute; inset: 0; display: none; place-items: center; text-align: center; padding: 40px; z-index: 4;
   background: radial-gradient(60% 60% at 50% 45%, rgba(46,229,157,.06), transparent), #050607; }
 .empty.show { display: grid; }
+.dark { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3; display: none; width: min(420px, 86%); padding: 16px 20px;
+  border-radius: 14px; background: rgba(14,16,19,.88); border: 1px solid rgba(255,181,71,.35); color: var(--sub); text-align: center; line-height: 1.5; }
+.dark.show { display: block; }
+.dark b { display: block; margin-bottom: 4px; color: #ffb547; }
 .empty h3 { margin: 18px 0 6px; font: 650 19px "Segoe UI Variable Display", "Segoe UI"; }
 .empty p { margin: 0 auto; max-width: 420px; color: var(--sub); }
 .empty .ring { width: 64px; height: 64px; margin: 0 auto; border-radius: 50%; border: 3px solid rgba(46,229,157,.15); border-top-color: var(--accent); animation: spin 1s linear infinite; }

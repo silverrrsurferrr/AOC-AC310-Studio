@@ -1,5 +1,7 @@
 opencv-python>=4.8
 numpy>=1.24
+onnxruntime-directml>=1.18
+pillow>=10
 comtypes>=1.2
 pywebview>=5.0
 pythonnet>=3.0

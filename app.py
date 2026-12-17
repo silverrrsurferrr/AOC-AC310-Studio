@@ -37,6 +37,50 @@ def _deep_update(dst, src):
     return dst
 
 
+def _profile_from(p):
+    """A complete profile from an imported file. ValueError if the file holds anything that doesn't fit."""
+    def fill(dst, src):
+        for k, v in src.items():
+            if k not in dst:
+                continue
+            d = dst[k]
+            if isinstance(d, dict):
+                if not isinstance(v, dict):
+                    raise ValueError(k)
+                fill(d, v)
+            elif isinstance(d, bool) or isinstance(d, str):
+                if not isinstance(v, type(d)):
+                    raise ValueError(k)
+                dst[k] = v
+            elif isinstance(d, (int, float)):
+                if isinstance(v, bool) or not isinstance(v, (int, float)):
+                    raise ValueError(k)
+                dst[k] = v
+            else:                       # optional: a path, a mask id or a lens calibration
+                dst[k] = v
+
+    if not isinstance(p, dict) or not isinstance(p.get("name"), str):
+        raise ValueError("not a profile")
+    base = config.default_profile(p["name"][:40].strip() or "Imported")
+    fill(base, {k: p[k] for k in ("lens", "framing", "tone", "effect", "background", "face", "overlay") if k in p})
+    cal = base["lens"]["calibrated"]
+    if cal is not None:
+        ok = isinstance(cal, dict) and all(isinstance(cal.get(k), (int, float)) and cal[k] > 0 for k in ("w", "h")) \
+            and isinstance(cal.get("rms"), (int, float)) and all(
+                isinstance(cal.get(k), list) and len(cal[k]) >= n and all(isinstance(x, (int, float)) for x in cal[k])
+                for k, n in (("K", 9), ("D", 5)))
+        if not ok:
+            raise ValueError("calibration")
+    hardware = p.get("hardware") or {}
+    if not isinstance(hardware, dict):
+        raise ValueError("hardware")
+    for k, v in hardware.items():
+        if not isinstance(v, dict) or not isinstance(v.get("value"), (int, float)):
+            raise ValueError(k)
+        base["hardware"][k] = {"value": int(v["value"]), "auto": bool(v.get("auto"))}
+    return base
+
+
 def apply_profile(cfg=None):
     import comtypes
     import uvc
@@ -168,6 +212,9 @@ def run_ui():
             self._caps_cache = None
             self._save_timer = None
             self._quitting = False
+            self._cam_was = "starting"      # last camera status, to notice it coming back
+            self._device_rev = 0            # goes up when the window should re-read the camera's settings
+            self._reviving = False
 
         # -------------------------------------------------- state
         def _save(self, now=False):
@@ -197,6 +244,10 @@ def run_ui():
 
         def _watch_config(self):
             """Tray menu changes (profile / corrected camera) arrive through the config file."""
+            with self._lock:
+                self._read_changes()
+
+        def _read_changes(self):
             try:
                 m = os.path.getmtime(config.CONFIG)
             except OSError:
@@ -227,7 +278,7 @@ def run_ui():
             if cfg["update"].get("auto_check", True):
                 threading.Thread(target=self._auto_update, daemon=True).start()
             return {
-                "app": config.APP_NAME, "version": config.VERSION, "port": eng.port,
+                "app": config.APP_NAME, "version": config.VERSION, "port": eng.port, "key": eng.key,
                 "cfg": cfg, "device": info, "library": self.library(),
                 "vcam_installed": bool(vcam.installed()), "camera": self.cam_state(),
                 "updated": "--after-update" in sys.argv,
@@ -236,12 +287,36 @@ def run_ui():
                 "start_view": os.environ.get("AC310_START_VIEW") or "",
             }
 
+        def _watch_camera(self, now):
+            """The camera came back (plugged in again, or the PC woke up): it has lost its settings."""
+            was, self._cam_was = self._cam_was, now
+            if now != "live" or self._reviving or (was in ("live", "starting") and self._caps_cache):
+                return
+            self._reviving = True
+
+            def go():
+                try:
+                    hw.refresh()
+                    info = self._caps(True)
+                    if info:
+                        cfg["device_path"] = info["path"]
+                        hw.apply(info["path"], self._profile()["hardware"])
+                        self._caps(True)
+                    self._device_rev += 1
+                except Exception:
+                    pass
+                finally:
+                    self._reviving = False
+            threading.Thread(target=go, daemon=True).start()
+
         def status(self):
             self._watch_config()
             cap = eng.capture
+            self._watch_camera(cap.status)
             rec = eng.record_started
             return {
-                "camera": cap.status, "fps": round(cap.fps, 1), "size": cap.size,
+                "camera": cap.status, "fps": round(cap.fps, 1), "size": cap.size, "dark": cap.dark,
+                "device_rev": self._device_rev, "vcam_enabled": cfg["vcam"]["enabled"],
                 "vcam": eng.vcam is not None or eng.consumer() is not None, "vcam_error": eng.vcam_error, "vcam_fps": round(eng.vcam_fps, 1),
                 "recording": rec is not None, "rec_seconds": int(time.time() - rec) if rec else 0,
                 "active": cfg["active"], "calib": eng.calib.state() if eng.calib else None,
@@ -367,18 +442,14 @@ def run_ui():
             if not r:
                 return None
             try:
-                with open(r[0], "r", encoding="utf-8") as f:
+                with open(r if isinstance(r, str) else r[0], "r", encoding="utf-8-sig") as f:
                     p = json.load(f)
-                p.pop("ac310_studio_profile", None)
-                base = config.default_profile(p.get("name", "Imported"))
-                for k in ("hardware", "lens", "framing", "tone", "effect", "background", "face", "overlay"):
-                    if isinstance(p.get(k), dict):
-                        _deep_update(base[k], p[k])
-                base["name"] = self._unique(base["name"])
-                cfg["profiles"].append(base)
-                return self.select_profile(base["name"])
+                base = _profile_from(p)
             except (OSError, ValueError):
-                return None
+                return {"error": "That file isn't an AC310 Studio profile."}
+            base["name"] = self._unique(base["name"])
+            cfg["profiles"].append(base)
+            return self.select_profile(base["name"])
 
         # -------------------------------------------------- outputs & settings
         def set_vcam(self, on):
@@ -519,6 +590,8 @@ def run_ui():
             img = cv2.imdecode(np.fromfile(src, np.uint8), cv2.IMREAD_UNCHANGED)
             if img is None:
                 return {"error": "That file isn't an image AC310 Studio can read."}
+            if img.dtype != np.uint8:           # 16-bit PNG
+                img = (img / 257).astype(np.uint8) if img.dtype == np.uint16 else img.clip(0, 255).astype(np.uint8)
             if img.ndim == 2:
                 img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGRA)
             elif img.shape[2] == 3:
@@ -585,9 +658,21 @@ def run_ui():
             if not src:
                 return None
             import shutil
+            import cv2
+            import numpy as np
+            base, ext = os.path.splitext(os.path.basename(src))
+            video = ext.lower() in VIDEO_EXT
+            if video:
+                cap = cv2.VideoCapture(src)
+                readable = cap.read()[0]
+                cap.release()
+            else:
+                data = np.fromfile(src, np.uint8)
+                readable = bool(len(data)) and cv2.imdecode(data, cv2.IMREAD_COLOR) is not None
+            if not readable:
+                return {"error": f"AC310 Studio can't read that {'video' if video else 'picture'}."}
             d = os.path.join(config.DATA, "backgrounds")
             os.makedirs(d, exist_ok=True)
-            base, ext = os.path.splitext(os.path.basename(src))
             dst = os.path.join(d, base + ext.lower())
             i = 2
             while os.path.exists(dst):
@@ -595,7 +680,6 @@ def run_ui():
                 i += 1
             shutil.copyfile(src, dst)
             cfg.setdefault("custom_backgrounds", []).append(dst)
-            video = ext.lower() in VIDEO_EXT
             self.set_section("background", {"mode": "video", "video": dst} if video else {"mode": "image", "image": dst})
             self._save()
             return {"library": self.library(), "background": self._profile()["background"]}
@@ -792,8 +876,7 @@ def main():
         except Exception:
             code = 4
         sys.exit(code)
-    if "--after-update" in args:
-        args.remove("--after-update")
+    updated = "--after-update" in args      # the window says so once it's open
     if "--apply" in args:
         apply_profile()
         return
@@ -825,7 +908,7 @@ def main():
         set_startup(cfg)
     if cfg["background"] == "tray":
         if not service.send_to_tray("open"):
-            service.main(open_ui=True)
+            service.main(open_ui=True, updated=updated)
     else:
         run_ui()
 

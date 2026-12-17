@@ -184,7 +184,7 @@ class Tray:
         self.taskbar_created = user32.RegisterWindowMessageW("TaskbarCreated")
 
     # ---------------------------------------------------------------- lifecycle
-    def run(self, open_ui):
+    def run(self, open_ui, updated=False):
         self.mutex = kernel32.CreateMutexW(None, False, MUTEX_TRAY)
         if ctypes.get_last_error() == 183:      # already running: just forward the request
             if open_ui:
@@ -203,7 +203,7 @@ class Tray:
                                             0, KSCATEGORY_CAPTURE)
         user32.RegisterDeviceNotificationW(self.hwnd, ctypes.byref(f), 0)
         if open_ui:
-            self.open_ui()
+            self.open_ui(*(["--after-update"] if updated else []))
         else:
             self._ensure_vcam()
         user32.SetTimer(self.hwnd, TIMER_TRIM, 20000, None)
@@ -252,9 +252,9 @@ class Tray:
         shell32.Shell_NotifyIconW(NIM_MODIFY, ctypes.byref(nid))
 
     # ---------------------------------------------------------------- actions
-    def open_ui(self):
+    def open_ui(self, *extra):
         if not focus_ui():
-            spawn("--ui")
+            spawn("--ui", *extra)
 
     def apply_soon(self, ms=1500):
         user32.SetTimer(self.hwnd, TIMER_APPLY, ms, None)
@@ -399,5 +399,5 @@ class Tray:
         return user32.DefWindowProcW(hwnd, msg, wp, lp)
 
 
-def main(open_ui=True):
-    Tray().run(open_ui)
+def main(open_ui=True, updated=False):
+    Tray().run(open_ui, updated)

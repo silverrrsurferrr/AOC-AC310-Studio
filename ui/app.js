@@ -8,6 +8,7 @@ const icon = (id) => `<svg><use href="#i-${id}"/></svg>`;
 let API = null;
 const S = { info: null, cfg: null, device: null, status: {}, page: "live", compare: false, grid: "off", split: 50 };
 
+const base = () => `http://127.0.0.1:${S.info.port}/${S.info.key}`;   // the preview's private address
 function prof() { return S.cfg.profiles.find(p => p.name === S.cfg.active); }
 
 // ------------------------------------------------------------------ toast
@@ -272,7 +273,7 @@ function bgPanel(p) {
     const items = S.info.library.backgrounds.filter(x => B.mode === "image" ? x.kind === "image" : x.kind === "video");
     for (const it of items) {
       const sel = B.mode === "image" ? B.image === it.id : B.video === it.id;
-      const t = h(`<div class="tile ${sel ? "on" : ""}"><img src="http://127.0.0.1:${S.info.port}${it.thumb}"><span>${esc(it.name)}</span>${it.custom ? `<button class="x" title="Remove">${icon("trash")}</button>` : ""}</div>`);
+      const t = h(`<div class="tile ${sel ? "on" : ""}"><img src="${base()}${it.thumb}"><span>${esc(it.name)}</span>${it.custom ? `<button class="x" title="Remove">${icon("trash")}</button>` : ""}</div>`);
       t.onclick = async (e) => {
         if (e.target.closest(".x")) { e.stopPropagation(); const r = await API.delete_background(it.id); S.info.library = r.library; prof().background = r.background; render(); return; }
         await setSection("background", B.mode === "image" ? { image: it.id } : { video: it.id });
@@ -281,7 +282,7 @@ function bgPanel(p) {
       g.append(t);
     }
     const add = h(`<div class="tile add"><div>${icon("upload")}Add your own</div></div>`);
-    add.onclick = async () => { const r = await API.import_background(); if (r) { S.info.library = r.library; prof().background = r.background; render(); toast("Background added"); } };
+    add.onclick = async () => { const r = await API.import_background(); if (r && r.error) toast(r.error); else if (r) { S.info.library = r.library; prof().background = r.background; render(); toast("Background added"); } };
     g.append(add);
     b.append(g);
     if (B.mode === "video" && !items.length) b.append(callout("Add an MP4, MOV or WebM. It loops silently behind you."));
@@ -298,7 +299,8 @@ function bgPanel(p) {
       b.append(row({ label: "Edge softness", min: 0, max: 100, value: B.feather, def: 35, fmt: v => v + "%", onInput: v => setSection("background", { feather: v }) }));
       b.append(row({ label: "Edge position", hint: "Shrink if background peeks through, grow if hair gets cut", min: -50, max: 50, value: B.edge, def: 0, fmt: pm, ends: ["Shrink", "Grow"], onInput: v => setSection("background", { edge: v }) }));
       const st = S.status.stats || {};
-      if (st.matte_ms) b.append(h(`<div class="perf"><span>AI on ${esc(st.matte_device)} · ${st.matte_ms.toFixed(0)} ms</span></div>`));
+      if (st.matte_error) b.append(callout(`The AI cut-out isn't working, so the whole picture is blurred. <b>${esc(st.matte_error)}</b>`, true));
+      else if (st.matte_ms) b.append(h(`<div class="perf"><span>AI on ${esc(st.matte_device)} · ${st.matte_ms.toFixed(0)} ms</span></div>`));
     }
   }
   footer(p, resetBtn("background", "Reset background"));
@@ -322,7 +324,7 @@ function facePanel(p) {
   none.onclick = async () => { await setSection("face", { mask: null }); render(); };
   g.append(none);
   for (const m of lib) {
-    const t = h(`<div class="tile masks contain ${F.mask === m.id ? "on" : ""}"><img src="http://127.0.0.1:${S.info.port}${m.thumb}"><span>${esc(m.name)}</span>${m.custom ? `<button class="x" title="Delete">${icon("trash")}</button>` : ""}</div>`);
+    const t = h(`<div class="tile masks contain ${F.mask === m.id ? "on" : ""}"><img src="${base()}${m.thumb}"><span>${esc(m.name)}</span>${m.custom ? `<button class="x" title="Delete">${icon("trash")}</button>` : ""}</div>`);
     t.onclick = async (e) => {
       if (e.target.closest(".x")) { e.stopPropagation(); confirmBox(`Delete “${m.name}”?`, "Your own mask is removed from AC310 Studio.", "Delete", async () => { S.info.library = await API.delete_mask(m.id); if (F.mask === m.id) prof().face.mask = null; render(); }); return; }
       await setSection("face", { mask: m.id }); render();
@@ -621,7 +623,7 @@ function renderProfiles(pg) {
   grid.append(add);
   pg.append(grid);
   const imp = h(`<div style="margin-top:18px;display:flex;gap:10px"><button class="btn small ghost">Import profile…</button></div>`);
-  $("button", imp).onclick = async () => { const r = await API.import_profile(); if (r) { apply(r); toast("Profile imported"); } };
+  $("button", imp).onclick = async () => { const r = await API.import_profile(); if (r && r.error) toast(r.error); else if (r) { apply(r); toast("Profile imported"); } };
   pg.append(imp);
 }
 
@@ -734,7 +736,7 @@ async function openCalibration() {
   await API.calib_start();
   const C = 2 * Math.PI * 64;
   const d = modal(`<div class="dh"><h2>Lens calibration</h2><p>Show a checkerboard to the camera: on a tablet or phone at full brightness, or printed. Move it around the whole picture, including the corners.</p></div>
-    <div class="db"><div class="calview"><div class="frame" style="aspect-ratio:16/9"><img src="http://127.0.0.1:${S.info.port}/raw" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"><canvas class="overlay" id="calcv"></canvas></div>
+    <div class="db"><div class="calview"><div class="frame" style="aspect-ratio:16/9"><img src="${base()}/raw" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain"><canvas class="overlay" id="calcv"></canvas></div>
     <div><div class="progress"><svg viewBox="0 0 150 150"><circle cx="75" cy="75" r="64" fill="none" stroke="rgba(255,255,255,.07)" stroke-width="10"/>
       <circle id="calring" cx="75" cy="75" r="64" fill="none" stroke="url(#lg)" stroke-width="10" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C}" style="transition:stroke-dashoffset .5s"/></svg>
       <div class="num"><div><span id="calnum">0</span><small id="calof">of 14 views</small></div></div></div>
@@ -779,10 +781,10 @@ function drawOverlay() {
 }
 function setCompare(on) {
   S.compare = on; $("#stage").classList.toggle("compare", on); $("#tCompare").classList.toggle("on", on);
-  $("#raw").src = on ? `http://127.0.0.1:${S.info.port}/raw` : "";
+  $("#raw").src = on ? `${base()}/raw` : "";
 }
 function initStage() {
-  $("#live").src = `http://127.0.0.1:${S.info.port}/live`;
+  $("#live").src = `${base()}/live`;
   const frame = $("#frame");
   const setSplit = (e) => { const r = frame.getBoundingClientRect(); S.split = Math.max(0, Math.min(100, (e.clientX - r.left) / r.width * 100)); frame.style.setProperty("--split", S.split + "%"); };
   $("#splitter").addEventListener("pointerdown", (e) => { $("#splitter").setPointerCapture(e.pointerId); setSplit(e); $("#splitter").onpointermove = setSplit; });
@@ -827,6 +829,12 @@ async function poll() {
     if (st.active !== S.cfg.active) {   // changed from the tray
       S.cfg.active = st.active; const r = await API.select_profile(st.active, false); if (r) apply(r, true);
     }
+    if (st.vcam_enabled !== S.cfg.vcam.enabled && !S.vcamBusy) { S.cfg.vcam.enabled = st.vcam_enabled; render(); }   // switched from the tray
+    if (st.device_rev !== S.devRev) {   // plugged in again: show the settings it has now
+      const first = S.devRev === undefined; S.devRev = st.device_rev;
+      if (!first || st.device_rev) { S.device = await API.device(); if (S.page !== "vcam") render(); }
+    }
+    $("#dark").classList.toggle("show", !!st.dark && !st.paused);
     const chip = $("#livechip");
     chip.className = "livechip" + (st.paused ? " paused" : st.vcam ? " vcam" : st.camera === "live" ? " live" : "");
     S.cfg.paused = st.paused;
@@ -881,8 +889,9 @@ function render() {
 }
 async function toggleVcam() {
   const want = !S.cfg.vcam.enabled;
-  const r = await API.set_vcam(want);
-  S.cfg.vcam.enabled = want && r.ok;
+  S.vcamBusy = true;
+  let r;
+  try { r = await API.set_vcam(want); S.cfg.vcam.enabled = want && r.ok; } finally { S.vcamBusy = false; }
   if (!r.ok && want) toast(r.error || "Couldn't start the corrected camera");
   else toast(want ? `Corrected camera on: choose “${S.info.camera && S.info.camera.installed && S.cfg.vcam.native ? "AC310 Studio Camera" : "OBS Virtual Camera"}” in your app` : "Corrected camera off");
   render();
@@ -928,7 +937,7 @@ async function boot() {
   $("#primary").onclick = toggleVcam;
   $("#modal").addEventListener("mousedown", (e) => { if (e.target.id === "modal") { clearInterval(calT); API.calib_cancel(); closeModal(); } });
   document.addEventListener("keydown", (e) => {
-    if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+    if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || (e.key === " " && e.target.closest("button"))) return;
     if (e.ctrlKey && /^[1-9]$/.test(e.key)) { e.preventDefault(); go(ORDER[+e.key - 1]); return; }
     if (e.ctrlKey || e.altKey) return;
     const k = e.key.toLowerCase();

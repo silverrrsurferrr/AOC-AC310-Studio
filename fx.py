@@ -488,6 +488,7 @@ class FaceTracker:
         self.stamp = 0.0
         self.rate = 15.0
         self.closed = False
+        self.ready = False              # True once a frame has been checked for faces
         self.ok = os.path.exists(os.path.join(MODELS, "face_detection_yunet_2023mar.onnx"))
         self.error = None if self.ok else "Face model missing"
         self.det = None
@@ -534,6 +535,7 @@ class FaceTracker:
                         faces.append({"box": box, "pts": pts, "score": float(r[14])})
                 faces.sort(key=lambda f: -f["box"][2] * f["box"][3])
                 self._smooth(faces)
+                self.ready = True
             except Exception as e:
                 self.error = str(e)
 
@@ -1153,12 +1155,13 @@ class Overlays:
         if lg.get("enabled") and lg.get("path") and os.path.exists(lg["path"]):
             try:
                 logo = Image.open(lg["path"]).convert("RGBA")
-                lw = int(w * lg.get("size", 14) / 100.0)
-                logo = logo.resize((lw, max(1, int(logo.height * lw / logo.width))), Image.LANCZOS)
+                m = int(28 * u)
+                lw = w * lg.get("size", 14) / 100.0
+                k = min(lw / logo.width, (h - 2 * m) / logo.height)       # tall logos stay inside the picture
+                logo = logo.resize((max(1, int(logo.width * k)), max(1, int(logo.height * k))), Image.LANCZOS)
                 op = lg.get("opacity", 85) / 100.0
                 logo.putalpha(logo.getchannel("A").point(lambda v: int(v * op)))
                 pos = lg.get("position", "top-left")
-                m = int(28 * u)
                 x = w - logo.width - m if "right" in pos else m
                 y = h - logo.height - m if "bottom" in pos else m
                 base.alpha_composite(logo, (x, y))
@@ -1172,10 +1175,16 @@ class Overlays:
         d = ImageDraw.Draw(lay)
         name, title = lt.get("name", ""), lt.get("title", "")
         style = lt.get("style", "modern")
-        fn = _font("segoeuib.ttf", int(40 * u))
-        ft = _font("segoeui.ttf", int(25 * u))
-        nw = d.textlength(name, font=fn) if name else 0
-        tw = d.textlength(title, font=ft) if title else 0
+        def fit(text, font, size):               # long names shrink until they fit the picture
+            f = _font(font, int(size))
+            n = d.textlength(text, font=f) if text else 0
+            room = w - 170 * u
+            if n > room:
+                f = _font(font, max(6, int(size * room / n)))
+                n = d.textlength(text, font=f)
+            return f, n
+        fn, nw = fit(name, "segoeuib.ttf", 40 * u)
+        ft, tw = fit(title, "segoeui.ttf", 25 * u)
         bw = max(nw, tw) + 70 * u
         bh = (60 if name else 0) * u + (38 if title else 0) * u + 26 * u
         center = lt.get("position", "left") == "center"
@@ -1365,6 +1374,13 @@ class Creative:
                         "pts": [((px - x) / w, (py - y) / h) for px, py in f["pts"]], "score": f["score"]})
         return out
 
+    @staticmethod
+    def _hide(img):
+        """The whole picture blurred beyond recognition."""
+        h, w = img.shape[:2]
+        sm = cv2.resize(img, (max(2, w // 32), max(2, h // 32)), interpolation=cv2.INTER_AREA)
+        return cv2.resize(cv2.GaussianBlur(sm, (0, 0), 1.5), (w, h), interpolation=cv2.INTER_LINEAR)
+
     def run(self, img, p, rect=None, paused=False, pause_text="", fresh=True):
         """img: framed frame at output size. p: profile. rect: the auto-frame crop in use."""
         h, w = img.shape[:2]
@@ -1398,6 +1414,8 @@ class Creative:
                     alpha = cv2.resize(m, (w, h), interpolation=cv2.INTER_LINEAR)
             if alpha is not None:
                 img = self.bg.compose(img, alpha, b)
+            elif mode not in ("dim", "colorpop"):
+                img = self._hide(img)            # no cut-out yet: never show the real room meanwhile
         # 2. beauty & face light
         if faces and (f.get("beauty", 0) or f.get("light", 0)):
             img = self.facefx.beauty(img if img.flags.writeable else img.copy(), faces, f.get("beauty", 0) / 100.0, f.get("light", 0) / 100.0)
@@ -1408,6 +1426,8 @@ class Creative:
         if e.get("name", "none") != "none":
             img = self.style.apply(img, e["name"], e.get("amount", 100) / 100.0)
         # 5. spotlight, anonymise, masks
+        if f.get("anonymize", "off") != "off" and self.faces is not None and not self.faces.ready:
+            img = self._hide(img)                # faces haven't been looked for yet
         if faces:
             if f.get("spotlight", 0):
                 img = self.facefx.spotlight(img, faces, f["spotlight"] / 100.0)
@@ -1429,7 +1449,8 @@ class Creative:
                 "faces": len(self.faces.get(1.0)) if self.faces else 0,
                 "matte_ms": round(self.matting.ms, 1) if self.matting else None,
                 "matte_device": self.matting.device if self.matting else None,
-                "matte_error": self.matting.error if self.matting else None}
+                "matte_error": self.matting.error if self.matting else None,
+                "face_error": self.faces.error if self.faces else None}
 
     def close(self):
         for t in (self.faces, self.matting):

@@ -6,10 +6,11 @@ import copy
 import json
 import os
 import sys
+import time
 
 APP_NAME = "AC310 Studio"
 APP_ID = "AC310Studio"
-VERSION = "1.1.2"
+VERSION = "1.1.3"
 REPO = "silverrrsurferrr/AOC-AC310-Studio"
 RELEASE_ASSET = "AC310-Studio-Windows.zip"
 
@@ -165,12 +166,38 @@ def _merge(dst, src):
     return dst
 
 
-def load():
+def _read():
+    """The settings file, or {}. A damaged file is kept as config.damaged.json, not thrown away."""
+    for _ in range(10):
+        try:
+            with open(CONFIG, "r", encoding="utf-8") as f:
+                cfg = json.load(f)
+            if isinstance(cfg, dict):
+                return cfg
+            break
+        except FileNotFoundError:
+            return {}
+        except OSError:                  # another AC310 Studio process is replacing it right now
+            time.sleep(0.02)
+        except ValueError:
+            break
+    else:
+        raise OSError("The settings file can't be read.")
     try:
-        with open(CONFIG, "r", encoding="utf-8") as f:
-            cfg = json.load(f)
-    except (OSError, ValueError):
-        cfg = {}
+        os.replace(CONFIG, os.path.join(DATA, "config.damaged.json"))
+    except OSError:
+        pass
+    return {}
+
+
+def load():
+    cfg = _read()
+    if not isinstance(cfg.get("profiles"), list) or not any(isinstance(p, dict) for p in cfg["profiles"]):
+        cfg.pop("profiles", None)
+    else:
+        cfg["profiles"] = [p for p in cfg["profiles"] if isinstance(p, dict)]
+        for i, p in enumerate(cfg["profiles"]):
+            p["name"] = str(p.get("name") or f"Profile {i + 1}")
     cfg = _merge(cfg, DEFAULTS)
     for p in cfg["profiles"]:
         _merge(p, default_profile(p.get("name", "Profile")))
@@ -181,10 +208,17 @@ def load():
 
 def save(cfg):
     os.makedirs(DATA, exist_ok=True)
-    tmp = CONFIG + ".tmp"
+    tmp = f"{CONFIG}.{os.getpid()}.tmp"      # the window and the tray helper may save at the same moment
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=1)
-    os.replace(tmp, CONFIG)
+    for i in range(50):
+        try:
+            os.replace(tmp, CONFIG)
+            return
+        except PermissionError:              # being read by the other process: wait for it
+            if i == 49:
+                raise
+            time.sleep(0.02)
 
 
 def active_profile(cfg):

@@ -100,6 +100,10 @@ def build_maps(lens, framing, src_w, src_h, out_w, out_h):
     t_fill = float(box.min())        # half-height of the largest rectangle with no empty corners
     fill = lens.get("fill", 100) / 100.0
     t0 = t_all * (t_fill / t_all) ** fill
+    ang = math.radians(framing.get("rotate", 0.0))
+    if ang:                          # a tilted frame needs a little extra zoom to stay inside the picture
+        c, s = abs(math.cos(ang)), abs(math.sin(ang))
+        t0 *= min(ar / (ar * c + s), 1 / (ar * s + c)) ** fill
 
     zoom = max(1.0, framing.get("zoom", 100) / 100.0)
     t = t0 / zoom
@@ -114,7 +118,6 @@ def build_maps(lens, framing, src_w, src_h, out_w, out_h):
     if framing.get("flip"):
         ys = -ys
     X, Y = np.meshgrid(xs * (t * ar), ys * t)
-    ang = math.radians(framing.get("rotate", 0.0))
     if ang:
         c, s = math.cos(ang), math.sin(ang)
         X, Y = X * c - Y * s, X * s + Y * c

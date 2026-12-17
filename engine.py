@@ -7,7 +7,7 @@ Zoom/Discord/OBS receive.
 import concurrent.futures
 import datetime
 import os
-import socket
+import secrets
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -88,6 +88,7 @@ class Capture(threading.Thread):
         self.fps = 0.0
         self.size = (0, 0)
         self.status = "starting"        # starting | live | busy | missing
+        self.dark = False               # frames arrive but they're black: lens covered, or no light at all
         self.want = None
         self.stop_flag = False
         self.restart = threading.Event()
@@ -139,6 +140,8 @@ class Capture(threading.Thread):
             self.size = (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
             self.restart.clear()
             t_last, n, slow, fails = time.perf_counter(), 0, 0, 0
+            dark_since, t_dark = None, 0.0
+            busy = False
             while not self.stop_flag and not self.restart.is_set():
                 t0 = time.perf_counter()
                 ok, img = cap.read()
@@ -155,6 +158,10 @@ class Capture(threading.Thread):
                     slow += 1
                     if slow >= 2:
                         self.status = "busy"
+                        self.dark = False
+                    if slow >= 4:       # this connection never wakes up again by itself, even when the
+                        busy = True     # other app lets go: open a new one
+                        break
                     continue
                 slow = 0
                 self.status = "live"
@@ -167,11 +174,28 @@ class Capture(threading.Thread):
                 if now - t_last >= 1.0:
                     self.fps = n / (now - t_last)
                     n, t_last = 0, now
+                if now - t_dark >= 0.5:
+                    t_dark = now
+                    if self.is_black(img):
+                        dark_since = dark_since or now
+                        self.dark = now - dark_since > 2.5
+                    else:
+                        dark_since, self.dark = None, False
             cap.release()
             self.fps = 0.0
-            if not self.restart.is_set() and not self.stop_flag:
+            self.dark = False
+            if busy:
+                self.engine._dev_cache = (0, None)      # it may have been unplugged instead: look again
+                self.restart.wait(1.0)
+            elif not self.restart.is_set() and not self.stop_flag:
                 self.status = "missing"
                 time.sleep(1.0)
+
+    @staticmethod
+    def is_black(img):
+        """A covered lens gives a few counts of sensor noise and nothing else; a dark room gives more."""
+        s = img[::24, ::24]
+        return float(s.mean()) < 3.0 and float(np.percentile(s, 99.5)) <= 10
 
     def wait(self, last_seq, timeout=1.0):
         with self.cond:
@@ -277,7 +301,13 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         eng = self.engine
-        path = self.path.split("?")[0]
+        # Only this app's window knows the key. Without it, any website open in a browser could
+        # find the port and watch the camera.
+        key, _, rest = self.path.split("?")[0].lstrip("/").partition("/")
+        if not secrets.compare_digest(key.encode(), eng.key.encode()):
+            self.send_error(403)
+            return
+        path = "/" + rest
         if path.startswith(("/asset/", "/user/")):
             return self._file(path)
         if path.startswith("/vthumb/"):
@@ -289,7 +319,6 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         if not raw:
             eng.viewers += 1
@@ -325,6 +354,58 @@ class _Handler(BaseHTTPRequestHandler):
                 eng.viewers -= 1
 
 
+# ---------------------------------------------------------------- recording
+
+class Recorder:
+    """MP4 at a steady 30 fps. The camera halves its frame rate in dim light and heavy effects can
+    slow the picture down, so frames are repeated or skipped by the clock: a minute is always a minute."""
+
+    FPS = 30
+
+    def __init__(self, path, size):
+        self.path, self.size = path, size
+        self.lock = threading.Lock()
+        self.out = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"mp4v"), self.FPS, size)
+        if not self.out.isOpened():
+            raise OSError("The video file couldn't be created.")
+        self.started = time.time()
+        self.t0 = None
+        self.n = 0
+        self.last = None
+
+    def _fill(self, img, now):
+        for _ in range(int((now - self.t0) * self.FPS) + 1 - self.n):
+            self.out.write(img)
+            self.n += 1
+
+    def write(self, img):
+        with self.lock:
+            if self.out is None:
+                return
+            now = time.perf_counter()
+            if self.t0 is None:
+                self.t0 = now
+            self._fill(img, now)
+            self.last = img
+
+    def close(self):
+        with self.lock:
+            if self.last is not None:
+                self._fill(self.last, time.perf_counter())
+            self.out.release()
+            self.out = None
+        return self.n
+
+
+def _free_path(ext):
+    """A new file name in the captures folder: never overwrites an earlier one."""
+    base = os.path.join(config.CAPTURES, datetime.datetime.now().strftime("AC310 %Y-%m-%d %H.%M.%S"))
+    path, i = base + ext, 2
+    while os.path.exists(path):
+        path, i = f"{base} ({i}){ext}", i + 1
+    return path
+
+
 # ---------------------------------------------------------------- engine
 
 class Engine:
@@ -350,6 +431,7 @@ class Engine:
         self.record_started = None
         self.calib = None
         self.port = None
+        self.key = secrets.token_urlsafe(16)
         self.out = None
         self.out_seq = 0
         self.out_cond = threading.Condition()
@@ -567,7 +649,7 @@ class Engine:
             return None
         out = req["img"]
         os.makedirs(config.CAPTURES, exist_ok=True)
-        path = os.path.join(config.CAPTURES, datetime.datetime.now().strftime("AC310 %Y-%m-%d %H.%M.%S.jpg"))
+        path = _free_path(".jpg")
         ok, buf = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, 95])
         if ok:
             buf.tofile(path)
@@ -577,25 +659,26 @@ class Engine:
     def toggle_record(self):
         if self.recorder is not None:
             rec, self.recorder = self.recorder, None
-            time.sleep(0.1)
-            rec.release()
-            path, self.record_path = self.record_path, None
             self.record_started = None
-            return {"recording": False, "path": path}
+            if not rec.close():
+                return {"recording": False, "error": "No video arrived, so nothing was recorded."}
+            return {"recording": False, "path": rec.path}
         img = self.capture.frame
         if img is None:
             return {"recording": False, "error": "No video yet"}
-        os.makedirs(config.CAPTURES, exist_ok=True)
-        self.record_path = os.path.join(config.CAPTURES, datetime.datetime.now().strftime("AC310 %Y-%m-%d %H.%M.%S.mp4"))
         q = self.cfg.get("record_quality", "1080p")
         rw = {"720p": 1280, "1080p": 1920, "1440p": 2560}.get(q, 1920)
         rw = min(rw, img.shape[1]) & ~1
         self.rec_size = (rw, int(round(rw * img.shape[0] / img.shape[1])) & ~1)
-        fps = max(10.0, self.capture.fps or 30.0)
-        self.recorder = cv2.VideoWriter(self.record_path, cv2.VideoWriter_fourcc(*"mp4v"), fps, self.rec_size)
-        self.record_started = time.time()
+        try:
+            os.makedirs(config.CAPTURES, exist_ok=True)
+            rec = Recorder(_free_path(".mp4"), self.rec_size)
+        except OSError:
+            return {"recording": False, "error": "The video couldn't be saved in your captures folder."}
+        self.record_started = rec.started
+        self.recorder = rec
         self.wake.set()
-        return {"recording": True, "path": self.record_path}
+        return {"recording": True, "path": rec.path}
 
     def close(self):
         self.closed = True
