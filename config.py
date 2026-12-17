@@ -9,7 +9,7 @@ import sys
 
 APP_NAME = "AC310 Studio"
 APP_ID = "AC310Studio"
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 REPO = "silverrrsurferrr/AOC-AC310-Studio"
 RELEASE_ASSET = "AC310-Studio-Windows.zip"
 
